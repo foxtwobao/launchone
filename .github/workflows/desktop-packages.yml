@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.platform == 'macos' && '[{"os":"macos-26","platform":"macos","command":"package:mac","targets":"aarch64-apple-darwin,x86_64-apple-darwin"}]' || inputs.platform == 'windows' && '[{"os":"windows-2022","platform":"windows","command":"package:windows","targets":"x86_64-pc-windows-msvc"}]' || '[{"os":"macos-26","platform":"macos","command":"package:mac","targets":"aarch64-apple-darwin,x86_64-apple-darwin"},{"os":"windows-2022","platform":"windows","command":"package:windows","targets":"x86_64-pc-windows-msvc"}]') }}
+        include: ${{ fromJSON(inputs.platform == 'macos' && '[{"os":"macos-15","platform":"macos","command":"package:mac","targets":"aarch64-apple-darwin,x86_64-apple-darwin"}]' || inputs.platform == 'windows' && '[{"os":"windows-2022","platform":"windows","command":"package:windows","targets":"x86_64-pc-windows-msvc"}]' || '[{"os":"macos-15","platform":"macos","command":"package:mac","targets":"aarch64-apple-darwin,x86_64-apple-darwin"},{"os":"windows-2022","platform":"windows","command":"package:windows","targets":"x86_64-pc-windows-msvc"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults:
