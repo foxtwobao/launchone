@@ -6,7 +6,7 @@ import { createApp } from "./app.mjs";
 import { createGitCodeUpdateFeed } from "./gitcode-updates.mjs";
 
 const repository = "example/launchone-releases";
-const rawUrl = `https://api.gitcode.com/api/v5/repos/${repository}/raw/latest.json?ref=updates-production`;
+const rawUrl = `https://api.gitcode.com/api/v5/repos/${repository}/raw/latest.json?ref=main`;
 const interval = 5 * 60_000;
 
 function manifest(version) {
@@ -20,22 +20,20 @@ function manifest(version) {
 }
 
 function wire(state) {
-  const targets = {};
+  const feed = { schemaVersion: 1, product: "launchone", channel: "production" };
   for (const [key, nativeKey, downloadKey, format] of [
-    ["macos-universal", "darwin-aarch64", "macos-universal", "app.tar.gz"],
-    ["windows-x64", "windows-x86_64-nsis", "windows-x86_64", "exe"],
+    ["macos", "darwin-aarch64", "macos-universal", "app.tar.gz"],
+    ["windows", "windows-x86_64-nsis", "windows-x86_64", "exe"],
   ]) {
     const update = state.platforms[nativeKey];
     if (!update) continue;
     const download = state.downloads?.[downloadKey];
-    targets[key] = { version: state.version,
-      installer: download && { url: download.url, sizeBytes: download.size, sha256: download.sha256,
-        format: key === "windows-x64" ? "exe" : "dmg" },
-      update: { url: update.url, sizeBytes: 123, sha256: "a".repeat(64), format,
-        verification: { kind: "tauri", signature: update.signature } },
-    };
+    feed[key] = { version: state.version, url: update.url, size: 123, sha256: "a".repeat(64), format,
+      verification: { kind: "tauri", signature: update.signature },
+      downloadUrl: download?.url, downloadSize: download?.size, downloadSha256: download?.sha256,
+      downloadFormat: key === "windows" ? "exe" : "dmg" };
   }
-  return { schemaVersion: 1, product: "launchone", channel: "production", targets };
+  return feed;
 }
 
 async function serve(t, request) {

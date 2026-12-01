@@ -253,7 +253,7 @@ docker run -d --env-file /opt/launchone/server.env -e HOST=0.0.0.0 -e PORT=55400
 3. 在 `main` 同步更新 `package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 和 `src-tauri/Cargo.lock` 中的应用版本，然后手动运行 **Desktop packages**，选 `production`、`all`，勾选 `publish`。
 4. 首次发布成功后，在正式服务设置 `LAUNCHONE_GITCODE_RELEASE_REPOSITORY=foxtwobao/launchone-releases` 并重建服务容器。以后发布只更新 GitCode，无需重建服务。
 
-发布任务校验本地 SHA-256 和两个更新包的 Tauri 签名及签名版本。它将 macOS DMG、macOS 更新归档、Windows EXE、更新签名以及 SHA-256 清单上传到 GitCode 的 `v<版本号>` Release，再匿名下载核对大小和 SHA-256。所有文件可下载且校验通过后，才切换 `updates-production` 分支的 `latest.json`。其中 `downloads` 记录首次安装包的地址、大小和 SHA-256，`platforms` 记录 Tauri 更新包和签名。附件已存在时会校验现有文件，内容变化需要升版本重新发布。遇到临时上传或访问故障，可在原 Actions 运行中重试失败的发布任务。
+发布任务校验本地 SHA-256 和两个更新包的 Tauri 签名及签名版本。它将 macOS DMG、macOS 更新归档、Windows EXE、更新签名以及 SHA-256 清单上传到 GitCode 的 `v<版本号>` Release，再匿名下载核对大小和 SHA-256。所有文件可下载且校验通过后，才切换 `main` 分支的 `latest.json`。其中 `macos`、`windows` 各自提供版本、更新包及签名，并用 `downloadUrl`、`downloadSize`、`downloadFormat`、`downloadSha256` 描述首次安装包。附件已存在时会校验现有文件，内容变化需要升版本重新发布。遇到临时上传或访问故障，可在原 Actions 运行中重试失败的发布任务。
 
 正式服务每 5 分钟刷新 GitCode 清单，获取失败时继续使用进程内上一次有效的清单。服务刚启动且尚未拿到任何清单时，更新检查返回暂时不可用。客户端使用原更新接口，直接下载 GitCode 上的更新包并验签。
 

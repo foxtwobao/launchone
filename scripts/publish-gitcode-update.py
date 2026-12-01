@@ -17,7 +17,7 @@ from gitcode_release import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FEED_REF = "refs/heads/updates-production"
+FEED_REF = "refs/heads/main"
 VERSION = re.compile(r"(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})")
 CHECKSUM = re.compile(r"([0-9a-f]{64})  ([A-Za-z0-9][A-Za-z0-9._-]*)")
 
@@ -52,7 +52,7 @@ def read_artifacts(directory, suffixes):
 
 def download_entry(base_url, artifact, format_name):
     path, size, sha256 = artifact
-    return {"url": f"{base_url}/{path.name}", "format": format_name, "sizeBytes": size, "sha256": sha256}
+    return {"url": f"{base_url}/{path.name}", "format": format_name, "size": size, "sha256": sha256}
 
 
 def publish(repository, token, artifacts_dir, verifier):
@@ -80,26 +80,21 @@ def publish(repository, token, artifacts_dir, verifier):
         output = directory / "latest.json"
         previous = json.loads(output.read_text()) if output.is_file() else None
         def target(installer, installer_format, update, update_format, signature):
+            download = download_entry(url, installer, installer_format)
             return {
-                "version": version,
-                "installer": download_entry(url, installer, installer_format),
-                "update": {
-                    **download_entry(url, update, update_format),
-                    "verification": {"kind": "tauri", "signature": signature.read_text().strip()},
-                },
+                "version": version, **download_entry(url, update, update_format),
+                "verification": {"kind": "tauri", "signature": signature.read_text().strip()},
+                "downloadUrl": download["url"], "downloadSize": download["size"],
+                "downloadFormat": download["format"], "downloadSha256": download["sha256"],
             }
 
         manifest = {
             "schemaVersion": 1, "product": "launchone", "channel": "production",
-            "targets": {
-                "macos-universal": target(mac[0], "dmg", mac[1], "app.tar.gz", mac_signature),
-                "windows-x64": target(windows[0], "exe", windows[0], "exe", win_signature),
-            },
+            "macos": target(mac[0], "dmg", mac[1], "app.tar.gz", mac_signature),
+            "windows": target(windows[0], "exe", windows[0], "exe", win_signature),
         }
         if previous and previous != manifest:
-            # The first migration may encounter the previously published Tauri feed.
-            versions = ([previous["version"]] if "targets" not in previous else
-                        [entry["version"] for entry in previous["targets"].values()])
+            versions = [previous[key]["version"] for key in ("macos", "windows")]
             if any(version_parts(value) >= parsed_version for value in versions):
                 raise ReleaseError("Increase the version before replacing a published package.")
 

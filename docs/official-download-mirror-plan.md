@@ -127,7 +127,7 @@ macOS 正式包继续签名、公证，复用 Botone 在用的苹果材料。Win
 
 ### GitCode 提供下载，LaunchOne 服务提供版本查询
 
-发布任务先检查成品及 Tauri 签名，再从公开地址重新下载并核对大小与 SHA-256。两端通过后，更新 GitCode `updates-production` 分支上的 `latest.json`。正式服务启动时读取该清单，之后每 5 分钟刷新，使用缓存和条件请求。刷新失败时继续返回进程内上一份有效清单，首次读取失败时告知客户端暂时不可用。
+发布任务先检查成品及 Tauri 签名，再从公开地址重新下载并核对大小与 SHA-256。两端通过后，更新 GitCode `main` 分支上的 `latest.json`。正式服务启动时读取该清单，之后每 5 分钟刷新，使用缓存和条件请求。刷新失败时继续返回进程内上一份有效清单，首次读取失败时告知客户端暂时不可用。
 
 用户从 LaunchOne 原更新接口获取版本信息，然后直接下载 GitCode Release 附件并用内置公钥验签。首次安装使用正式服务的 `/download` 页面，该页面读取同一份清单的 `downloads`，提供 macOS DMG 和 Windows EXE 的直接下载。GitCode 凭据保存在 GitHub Actions，读取清单和下载安装包均使用公开地址。
 
