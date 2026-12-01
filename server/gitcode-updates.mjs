@@ -1,47 +1,46 @@
 import { z } from "zod";
 
 export const gitCodeRepository = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const platform = z.object({ url: z.string(), signature: z.string().trim().min(1).max(4096) });
-const download = z.object({
-  url: z.string(), size: z.number().int().positive(), sha256: z.string().regex(/^[a-f0-9]{64}$/),
+const version = z.string().regex(/^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})$/);
+const asset = z.object({
+  url: z.string(), format: z.string(), sizeBytes: z.number().int().positive(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+});
+const target = z.object({
+  version, installer: z.unknown().optional(),
+  update: asset.extend({ verification: z.object({ kind: z.literal("tauri"), signature: z.string().trim().min(1).max(4096) }) }),
 });
 const manifestSchema = z.object({
-  version: z.string().regex(/^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})$/),
-  pub_date: z.iso.datetime().optional(),
-  notes: z.string().max(8192).optional(),
-  downloads: z.unknown().optional(),
-  platforms: z.object({
-    "darwin-aarch64": platform,
-    "darwin-x86_64": platform,
-    "windows-x86_64-nsis": platform,
-  }),
+  schemaVersion: z.literal(1), channel: z.literal("production"), product: z.literal("launchone"),
+  targets: z.object({ "macos-universal": target, "windows-x64": target }),
 });
 
 function parseManifest(body, repository) {
-  const manifest = manifestSchema.parse(JSON.parse(body));
-  const macArm = manifest.platforms["darwin-aarch64"];
-  const macIntel = manifest.platforms["darwin-x86_64"];
-  const windows = manifest.platforms["windows-x86_64-nsis"];
-  const base = `https://gitcode.com/${repository}/releases/download/v${manifest.version}/`;
-  const filename = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-  const isAsset = (url, suffix) => url.startsWith(base) && filename.test(url.slice(base.length)) && url.endsWith(suffix);
-  for (const [entry, suffix] of [[macArm, ".app.tar.gz"], [windows, ".exe"]]) {
-    if (!isAsset(entry.url, suffix)) {
-      throw new Error("Invalid GitCode update download URL");
+  const { targets } = manifestSchema.parse(JSON.parse(body));
+  const mac = targets["macos-universal"];
+  const windows = targets["windows-x64"];
+  if (mac.version !== windows.version) throw new Error("Inconsistent desktop release versions");
+  const base = `https://gitcode.com/${repository}/releases/download/v${mac.version}/`;
+  function valid(entry, format) {
+    return entry.format === format && entry.url.startsWith(base) && entry.url.endsWith(`.${format}`) &&
+      /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(entry.url.slice(base.length));
+  }
+  const downloads = {};
+  for (const [key, entry, installerFormat, updateFormat] of [
+    ["macos-universal", mac, "dmg", "app.tar.gz"], ["windows-x86_64", windows, "exe", "exe"],
+  ]) {
+    if (!valid(entry.update, updateFormat)) throw new Error("Invalid GitCode update download URL");
+    const result = asset.safeParse(entry.installer);
+    if (result.success && valid(result.data, installerFormat) &&
+        (installerFormat !== "exe" || result.data.url === entry.update.url)) {
+      const { url, sizeBytes, sha256 } = result.data;
+      downloads[key] = { url, size: sizeBytes, sha256 };
     }
   }
-  if (macArm.url !== macIntel.url || macArm.signature !== macIntel.signature) {
-    throw new Error("GitCode macOS update must use one universal artifact");
-  }
-  if (manifest.downloads !== undefined) {
-    const macDownload = download.safeParse(manifest.downloads?.["macos-universal"]);
-    const windowsDownload = download.safeParse(manifest.downloads?.["windows-x86_64"]);
-    manifest.downloads = {
-      ...(macDownload.success && isAsset(macDownload.data.url, ".dmg") ? { "macos-universal": macDownload.data } : {}),
-      ...(windowsDownload.success && windowsDownload.data.url === windows.url ? { "windows-x86_64": windowsDownload.data } : {}),
-    };
-  }
-  return manifest;
+  const native = ({ update }) => ({ url: update.url, signature: update.verification.signature });
+  return { version: mac.version, platforms: {
+    "darwin-aarch64": native(mac), "darwin-x86_64": native(mac), "windows-x86_64-nsis": native(windows),
+  }, ...(Object.keys(downloads).length ? { downloads } : {}) };
 }
 
 async function readManifestBody(response) {

@@ -50,9 +50,9 @@ def read_artifacts(directory, suffixes):
     return artifacts
 
 
-def download_entry(base_url, artifact):
+def download_entry(base_url, artifact, format_name):
     path, size, sha256 = artifact
-    return {"url": f"{base_url}/{path.name}", "size": size, "sha256": sha256}
+    return {"url": f"{base_url}/{path.name}", "format": format_name, "sizeBytes": size, "sha256": sha256}
 
 
 def publish(repository, token, artifacts_dir, verifier):
@@ -79,32 +79,29 @@ def publish(repository, token, artifacts_dir, verifier):
         env = checkout_feed(directory, repository, token, FEED_REF)
         output = directory / "latest.json"
         previous = json.loads(output.read_text()) if output.is_file() else None
-        if previous is not None and version_parts(previous["version"]) > parsed_version:
-            raise ReleaseError("The production update feed already has a higher version.")
-        subprocess.run(["node", ROOT / "scripts/create-update-manifest.mjs"], check=True, env={
-            **os.environ,
-            "LAUNCHONE_UPDATE_MANIFEST_OUTPUT": str(output),
-            "LAUNCHONE_UPDATE_MACOS_URL": f"{url}/{mac_package.name}",
-            "LAUNCHONE_UPDATE_MACOS_SIGNATURE_FILE": str(mac_signature),
-            "LAUNCHONE_UPDATE_WINDOWS_URL": f"{url}/{win_package.name}",
-            "LAUNCHONE_UPDATE_WINDOWS_SIGNATURE_FILE": str(win_signature),
-        })
-        manifest = json.loads(output.read_text())
-        downloads = {
-            "macos-universal": download_entry(url, mac[0]),
-            "windows-x86_64": download_entry(url, windows[0]),
+        def target(installer, installer_format, update, update_format, signature):
+            return {
+                "version": version,
+                "installer": download_entry(url, installer, installer_format),
+                "update": {
+                    **download_entry(url, update, update_format),
+                    "verification": {"kind": "tauri", "signature": signature.read_text().strip()},
+                },
+            }
+
+        manifest = {
+            "schemaVersion": 1, "product": "launchone", "channel": "production",
+            "targets": {
+                "macos-universal": target(mac[0], "dmg", mac[1], "app.tar.gz", mac_signature),
+                "windows-x64": target(windows[0], "exe", windows[0], "exe", win_signature),
+            },
         }
-        manifest["downloads"] = downloads
-        same_version = previous is not None and previous["version"] == version
-        if same_version:
-            if previous["platforms"] != manifest["platforms"]:
-                raise ReleaseError("This version already has different signed update packages. Increase the version.")
-            published_downloads = previous.get("downloads", {})
-            if not isinstance(published_downloads, dict) or any(
-                downloads.get(platform) != entry for platform, entry in published_downloads.items()
-            ):
-                raise ReleaseError("This version already has different installer metadata. Increase the version.")
-            manifest = {**previous, "downloads": downloads}
+        if previous and previous != manifest:
+            # The first migration may encounter the previously published Tauri feed.
+            versions = ([previous["version"]] if "targets" not in previous else
+                        [entry["version"] for entry in previous["targets"].values()])
+            if any(version_parts(value) >= parsed_version for value in versions):
+                raise ReleaseError("Increase the version before replacing a published package.")
 
         checksums = directory / "SHA256SUMS.txt"
         checksums.write_text("".join(f"{digest}  {path.name}\n" for path, _, digest in mac + windows))

@@ -19,6 +19,25 @@ function manifest(version) {
   }};
 }
 
+function wire(state) {
+  const targets = {};
+  for (const [key, nativeKey, downloadKey, format] of [
+    ["macos-universal", "darwin-aarch64", "macos-universal", "app.tar.gz"],
+    ["windows-x64", "windows-x86_64-nsis", "windows-x86_64", "exe"],
+  ]) {
+    const update = state.platforms[nativeKey];
+    if (!update) continue;
+    const download = state.downloads?.[downloadKey];
+    targets[key] = { version: state.version,
+      installer: download && { url: download.url, sizeBytes: download.size, sha256: download.sha256,
+        format: key === "windows-x64" ? "exe" : "dmg" },
+      update: { url: update.url, sizeBytes: 123, sha256: "a".repeat(64), format,
+        verification: { kind: "tauri", signature: update.signature } },
+    };
+  }
+  return { schemaVersion: 1, product: "launchone", channel: "production", targets };
+}
+
 async function serve(t, request) {
   const app = createApp({ gitCodeReleaseRepository: repository }, { fetch: request });
   const server = app.listen(0, "127.0.0.1");
@@ -38,13 +57,13 @@ test("refreshes one GitCode feed and keeps the last good version on throttling o
   const external = manifest("0.2.6");
   external.platforms["windows-x86_64-nsis"].url = "https://other.test/LaunchOne.exe";
   const responses = [
-    Response.json(manifest("0.2.5"), { headers: { ETag: '"first"' } }),
+    Response.json(wire(manifest("0.2.5")), { headers: { ETag: '"first"' } }),
     new Response(null, { status: 304 }),
     new Response(null, { status: 429 }),
-    Response.json(incomplete),
-    Response.json(external),
+    Response.json(wire(incomplete)),
+    Response.json(wire(external)),
     new Response("x".repeat(65_537)),
-    Response.json(manifest("0.2.6")),
+    Response.json(wire(manifest("0.2.6"))),
   ];
   const seen = [];
   const state = createGitCodeUpdateFeed(repository, async (url, options) => {
@@ -69,7 +88,7 @@ test("refreshes one GitCode feed and keeps the last good version on throttling o
 
 test("serves GitCode packages on the existing anonymous update route", async t => {
   const state = manifest("0.2.5");
-  const origin = await serve(t, async () => Response.json(state));
+  const origin = await serve(t, async () => Response.json(wire(state)));
   const base = `${origin}/v1/updates`;
   const response = await fetch(`${base}/windows/x86_64/0.2.4`);
   assert.equal(response.status, 200);
@@ -93,7 +112,7 @@ test("the page, download API, and updater share one validated release", async t 
   const origin = await serve(t, async target => {
     assert.equal(target, rawUrl);
     reads++;
-    return Response.json(state);
+    return Response.json(wire(state));
   });
   const [page, api, update] = await Promise.all([
     fetch(`${origin}/download`),
@@ -122,7 +141,7 @@ test("a bad download link leaves valid platforms and in-app updates available", 
     "macos-universal": { ...windows, url: "https://other.test/LaunchOne.dmg" },
     "windows-x86_64": windows,
   };
-  const origin = await serve(t, async () => Response.json(state));
+  const origin = await serve(t, async () => Response.json(wire(state)));
   const api = await fetch(`${origin}/v1/downloads/launchone`);
   assert.deepEqual((await api.json()).downloads, { "windows-x86_64": windows });
   const page = await (await fetch(`${origin}/download`)).text();
