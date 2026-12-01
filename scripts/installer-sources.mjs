@@ -4,13 +4,13 @@ export function getAdapter(app, platform, arch) {
   if (!["aarch64", "x86_64"].includes(arch)) throw new Error("Unsupported installer architecture");
   const base = { app, platform, arch, maxSize: 4 * 1024 ** 3 };
   if (app === "codex" && platform === "macos") return {
-    ...base, format: "dmg", sourceUrl: "https://persistent.oaistatic.com/codex-app-prod/ChatGPT.dmg",
+    ...base, format: "dmg", sourceUrl: `https://persistent.oaistatic.com/codex-app-prod/${arch === "x86_64" ? "ChatGPT-latest-x64.dmg" : "ChatGPT.dmg"}`,
     allowedHosts: ["persistent.oaistatic.com"], identities: ["com.openai.codex", "com.openai.chat"],
     teamId: "2DC432GLL2", publisher: null, dependenciesVerified: true,
   };
   if (app === "claude-desktop" && platform === "macos") return {
-    ...base, format: "dmg", sourceUrl: "https://downloads.claude.ai/releases/darwin/universal/latest/Claude.dmg",
-    allowedHosts: ["claude.ai", "downloads.claude.ai"], identities: ["com.anthropic.claudefordesktop"],
+    ...base, format: "dmg", sourceUrl: "https://api.anthropic.com/api/desktop/darwin/universal/dmg/latest/redirect",
+    allowedHosts: ["claude.ai", "api.anthropic.com", "downloads.claude.ai"], identities: ["com.anthropic.claudefordesktop"],
     teamId: "Q6L2SF6YDW", publisher: null, dependenciesVerified: true,
   };
   if (app === "claude-desktop" && platform === "windows") return {

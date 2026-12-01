@@ -532,7 +532,14 @@ pub async fn install_mac(
     let mount = temp.path().join("mounted");
     std::fs::create_dir(&mount)?;
     let attach = Command::new("/usr/bin/hdiutil")
-        .args(["attach", "-readonly", "-nobrowse", "-quiet", "-mountpoint"])
+        .args([
+            "attach",
+            "-readonly",
+            "-nobrowse",
+            "-noautoopen",
+            "-quiet",
+            "-mountpoint",
+        ])
         .arg(&mount)
         .arg(&image)
         .kill_on_drop(true)
@@ -566,7 +573,9 @@ async fn install_mounted(
     if !app.exists() && spec.name == "Codex" {
         app = mount.join("ChatGPT.app");
     }
-    if mac_installation(spec, &app).is_none() {
+    if !std::fs::symlink_metadata(&app).is_ok_and(|entry| entry.file_type().is_dir())
+        || mac_installation(spec, &app).is_none()
+    {
         return Err(message("安装包中的应用标识不匹配"));
     }
     let info = plist::Value::from_file(app.join("Contents/Info.plist"))
@@ -575,8 +584,13 @@ async fn install_mounted(
         .as_dictionary()
         .ok_or_else(|| message("应用信息无效"))?;
     let value = |key: &str| metadata.get(key).and_then(plist::Value::as_string);
-    if value("CFBundleShortVersionString") != Some(manifest.version.as_str())
-        || value("CFBundleVersion") != Some(manifest.build.as_str())
+    let bundle_version = value("CFBundleShortVersionString").filter(|version| !version.is_empty());
+    let bundle_build = value("CFBundleVersion").filter(|build| !build.is_empty());
+    if bundle_version.is_none()
+        || bundle_build.is_none()
+        || (!manifest.git_code
+            && (bundle_version != Some(manifest.version.as_str())
+                || bundle_build != Some(manifest.build.as_str())))
     {
         return Err(message("安装包内版本与清单不符，未安装"));
     }
@@ -590,14 +604,15 @@ async fn install_mounted(
         .and_then(plist::Value::as_dictionary)
         .and_then(|versions| versions.get(native_arch))
         .and_then(plist::Value::as_string);
+    let os_version = crate::installers::version_parts(&target.os_version)?;
     for minimum in [value("LSMinimumSystemVersion"), per_arch_minimum]
         .into_iter()
         .flatten()
     {
-        if crate::installers::version_parts(&target.os_version)?
-            < crate::installers::version_parts(minimum)?
-            || crate::installers::version_parts(&manifest.min_os_version)?
-                < crate::installers::version_parts(minimum)?
+        let minimum = crate::installers::version_parts(minimum)?;
+        if os_version < minimum
+            || (!manifest.git_code
+                && crate::installers::version_parts(&manifest.min_os_version)? < minimum)
         {
             return Err(message("此安装包不支持当前系统版本，未安装"));
         }
@@ -607,8 +622,15 @@ async fn install_mounted(
         .and_then(|d| d.get("CFBundleExecutable"))
         .and_then(plist::Value::as_string)
         .ok_or_else(|| message("应用入口无效"))?;
-    let architectures = crate::macho::architectures(&app.join("Contents/MacOS").join(executable))?;
-    if !architectures.contains(&target.arch) {
+    let executable = std::fs::canonicalize(app.join("Contents/MacOS").join(executable))?;
+    if !executable.starts_with(std::fs::canonicalize(&app)?) {
+        return Err(message("安装包中的应用入口超出应用目录，未安装"));
+    }
+    if manifest.git_code {
+        if os_version < crate::macho::minimum_system_version(&executable, &target.arch)? {
+            return Err(message("此安装包不支持当前系统版本，未安装"));
+        }
+    } else if !crate::macho::architectures(&executable)?.contains(&target.arch) {
         return Err(message("官方桌面安装包不支持当前芯片，未安装"));
     }
     for (command, args) in [

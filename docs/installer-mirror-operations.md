@@ -1,5 +1,17 @@
 # 官方安装包镜像部署与运行
 
+## GitCode 镜像
+
+GitHub Actions 的 **Mirror official installers to GitCode** 每 6 小时检查一次，也可以手动从 `main` 运行。工作流复用 `desktop-release` 的 `GITCODE_RELEASE_REPOSITORY` 和 `GITCODE_TOKEN`。由 GitHub runner 访问 OpenAI 和 Anthropic 的官方下载入口。GitCode 接收原始 DMG 附件，供客户端直接下载。
+
+任务跳过未变化的内容，将新 DMG 上传到 GitCode 的镜像预发布，匿名下载核对大小和 SHA-256，再推进 `installers-production` 分支的 `installers.json`。某个来源失败时保留该组合的旧清单。
+
+当前镜像覆盖 Codex 的 Apple Silicon 和 Intel 包，以及 Claude 的通用包。Windows 镜像待单独启用。首次同步成功后，在 LaunchOne 服务环境设置 `LAUNCHONE_GITCODE_INSTALLER_REPOSITORY=foxtwobao/launchone-releases` 并重建服务。支持新清单的桌面版通过原安装接口查询，再直接从 GitCode 下载；安装前在本机检查 SHA-256、官方签名、发布者、应用身份、实际架构及系统要求。
+
+旧客户端继续读取本地镜像清单。迁移时先保留旧镜像配置，待使用新桌面版的客户端完成迁移后再停用旧定时任务。首次试运行时核对每种真实 DMG 的匿名完整下载和 Range 续传，再在相应 Mac 上通过 LaunchOne 完成安装。
+
+## 本地镜像兼容路径
+
 镜像代码已接入服务端、同步任务和客户端。部署域名、存储目录及 GitHub 校验凭据后才会产生可下载的清单；仓库中的配置模板不表示服务已上线。macOS / Windows 的原生校验和安装仍需在对应系统验收。
 
 ## 当前范围

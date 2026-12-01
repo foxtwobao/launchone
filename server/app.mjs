@@ -3,7 +3,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
-import { registerInstallers } from "./installers.mjs";
+import { createGitCodeInstallerFeed, registerInstallers } from "./installers.mjs";
+import { createGitCodeUpdateFeed, gitCodeRepository } from "./gitcode-updates.mjs";
+import { registerLaunchOneDownloads } from "./download-page.mjs";
 
 const random = () => randomBytes(32).toString("base64url");
 const hash = value => createHash("sha256").update(value).digest("base64url");
@@ -53,6 +55,8 @@ export function readConfig(env = process.env) {
     LAUNCHONE_TOKENONE_PORTAL_URL: optionalSetting(publicUrl(false)),
     LAUNCHONE_UPDATE_MANIFEST_FILE: z.preprocess(value => value === "" ? undefined : value, z.string().trim().min(1).optional()),
     LAUNCHONE_UPDATE_ARTIFACT_DIRECTORY: z.preprocess(value => value === "" ? undefined : value, z.string().trim().min(1).optional()),
+    LAUNCHONE_GITCODE_RELEASE_REPOSITORY: optionalSetting(z.string().regex(gitCodeRepository)),
+    LAUNCHONE_GITCODE_INSTALLER_REPOSITORY: optionalSetting(z.string().regex(gitCodeRepository)),
     LAUNCHONE_DOWNLOAD_BASE_URL: z.string().trim().min(1).optional().or(z.literal("")),
     LAUNCHONE_INSTALLER_DIRECTORY: z.string().trim().min(1).optional().or(z.literal("")),
     HOST: z.string().default("127.0.0.1"),
@@ -88,6 +92,8 @@ export function readConfig(env = process.env) {
     downloadBaseUrl: downloadUrl?.origin, installerDirectory: v.LAUNCHONE_INSTALLER_DIRECTORY || undefined,
     updateManifestFile: v.LAUNCHONE_UPDATE_MANIFEST_FILE,
     updateArtifactDirectory: v.LAUNCHONE_UPDATE_ARTIFACT_DIRECTORY,
+    gitCodeReleaseRepository: v.LAUNCHONE_GITCODE_RELEASE_REPOSITORY,
+    gitCodeInstallerRepository: v.LAUNCHONE_GITCODE_INSTALLER_REPOSITORY,
     clientConfig: clientConfigured ? Object.freeze({
       LAUNCHONE_IDONE_ISSUER: v.IDONE_ISSUER,
       LAUNCHONE_CLIENT_ID: v.LAUNCHONE_CLIENT_ID,
@@ -104,6 +110,10 @@ export function createApp(config, { fetch: request = globalThis.fetch, now = Dat
   const app = express();
   const flows = new Map();
   const starts = new Map();
+  const gitCodeFeed = config.gitCodeReleaseRepository
+    ? createGitCodeUpdateFeed(config.gitCodeReleaseRepository, request) : undefined;
+  const gitCodeInstallers = config.gitCodeInstallerRepository
+    ? createGitCodeInstallerFeed(config.gitCodeInstallerRepository, request) : undefined;
   let discovery;
   app.disable("x-powered-by");
   app.use((_req, res, next) => {
@@ -167,7 +177,13 @@ export function createApp(config, { fetch: request = globalThis.fetch, now = Dat
   }
   const cleanup = setInterval(prune, 30_000);
   cleanup.unref();
-  app.dispose = () => { clearInterval(cleanup); flows.clear(); starts.clear(); };
+  app.dispose = () => {
+    clearInterval(cleanup);
+    gitCodeFeed?.dispose();
+    gitCodeInstallers?.dispose();
+    flows.clear();
+    starts.clear();
+  };
   const ownerOf = (token, user) => hash(JSON.stringify([token, user.issuer, user.subject]));
   const publicFlow = flow => ({ status: "authorization_required", id: flow.id,
     authorization_url: `${config.origin}/authorize/${flow.id}`, expires_in: Math.max(1, Math.ceil((flow.expiresAt - now()) / 1000)) });
@@ -197,7 +213,8 @@ export function createApp(config, { fetch: request = globalThis.fetch, now = Dat
     return publicFlow(flow);
   }
 
-  registerInstallers(app, config);
+  registerInstallers(app, config, gitCodeInstallers);
+  registerLaunchOneDownloads(app, config.gitCodeReleaseRepository, gitCodeFeed);
   app.get("/health", (_req, res) => res.json({ status: "ok" }));
   app.get("/v1/client-config", (_req, res) => {
     if (!config.clientConfig) throw new ServiceError(503, "APP_SERVICE_UNAVAILABLE", true);
@@ -215,15 +232,19 @@ export function createApp(config, { fetch: request = globalThis.fetch, now = Dat
       || !/^[A-Za-z0-9.+-]{1,64}$/.test(req.params.currentVersion)) {
       throw new ServiceError(400, "INVALID_REQUEST");
     }
-    if (!config.updateManifestFile) return res.status(204).end();
-    let manifest;
-    try { manifest = await readFile(config.updateManifestFile, "utf8"); }
-    catch (error) {
+    let value;
+    try {
+      if (gitCodeFeed) {
+        value = await gitCodeFeed.get();
+      } else if (config.updateManifestFile) {
+        value = JSON.parse(await readFile(config.updateManifestFile, "utf8"));
+      } else {
+        return res.status(204).end();
+      }
+    } catch (error) {
       if (error?.code === "ENOENT") return res.status(204).end();
       throw new ServiceError(503, "APP_SERVICE_UNAVAILABLE", true);
     }
-    let value;
-    try { value = JSON.parse(manifest); } catch { throw new ServiceError(503, "APP_SERVICE_UNAVAILABLE", true); }
     if (typeof value?.version !== "string" || !value.platforms || typeof value.platforms !== "object") {
       throw new ServiceError(503, "APP_SERVICE_UNAVAILABLE", true);
     }

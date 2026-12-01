@@ -8,9 +8,9 @@ import { tmpdir } from "node:os";
 import { createApp, readConfig } from "./app.mjs";
 import { installerFile, manifestPath } from "./installers.mjs";
 
-async function fixture(t) {
+async function fixture(t, extraConfig = {}, request = globalThis.fetch) {
   const root = await mkdtemp(join(tmpdir(), "installer-service-"));
-  const config = { installerDirectory: root, downloadBaseUrl: "https://downloads.test", issuer: "https://id.test", origin: "https://app.test" };
+  const config = { installerDirectory: root, downloadBaseUrl: "https://downloads.test", issuer: "https://id.test", origin: "https://app.test", ...extraConfig };
   const data = Buffer.from("official-complete-package-bytes");
   const manifest = { app: "claude-desktop", platform: "macos", arch: "aarch64", supportedArchs: ["aarch64", "x86_64"],
     minOsVersion: "12.0", version: "1.2.3", build: "123", format: "dmg", size: data.length, sha256: createHash("sha256").update(data).digest("hex") };
@@ -21,7 +21,7 @@ async function fixture(t) {
   const path = manifestPath(root, manifest.app, manifest.platform, manifest.arch);
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, JSON.stringify(manifest));
-  const app = createApp(config);
+  const app = createApp(config, { fetch: request });
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(async () => { app.dispose(); server.closeAllConnections(); await new Promise(r => server.close(r)); await rm(root, { recursive: true, force: true }); });
@@ -82,4 +82,30 @@ test("mirror config requires complete HTTPS origin and absolute storage, no impl
   assert.throws(() => readConfig({ ...base, LAUNCHONE_DOWNLOAD_BASE_URL: "http://downloads.test", LAUNCHONE_INSTALLER_DIRECTORY: "/var/installers" }));
   assert.throws(() => readConfig({ ...base, LAUNCHONE_DOWNLOAD_BASE_URL: "https://downloads.test/path", LAUNCHONE_INSTALLER_DIRECTORY: "/var/installers" }));
   assert.equal(readConfig({ ...base, LAUNCHONE_DOWNLOAD_BASE_URL: "https://downloads.test", LAUNCHONE_INSTALLER_DIRECTORY: "/var/installers" }).downloadBaseUrl, "https://downloads.test");
+  assert.throws(() => readConfig({ ...base, LAUNCHONE_GITCODE_INSTALLER_REPOSITORY: "https://bad.test/path" }));
+  assert.equal(readConfig({ ...base, LAUNCHONE_GITCODE_INSTALLER_REPOSITORY: "example/releases" }).gitCodeInstallerRepository, "example/releases");
+});
+
+test("GitCode manifests are opt-in for compatible clients and retain the local mirror fallback", async t => {
+  const repository = "example/releases";
+  const sha256 = "a".repeat(64);
+  const url = `https://gitcode.com/${repository}/releases/download/mirror-claude-desktop-${sha256}/claude-desktop-aarch64.dmg`;
+  const entry = { app: "claude-desktop", platform: "macos", arch: "aarch64", format: "dmg", size: 16, sha256, url };
+  const f = await fixture(t, { gitCodeInstallerRepository: repository }, async target => {
+    assert.equal(target, `https://api.gitcode.com/api/v5/repos/${repository}/raw/installers.json?ref=installers-production`);
+    return Response.json({ packages: { "claude-desktop-macos-aarch64": { ...entry, etag: "upstream" } } });
+  });
+  const endpoint = `${f.origin}/v1/installers/claude-desktop/macos/aarch64`;
+  const legacy = await (await fetch(endpoint)).json();
+  assert.equal(legacy.version, f.manifest.version);
+  assert.equal(legacy.gitCode, undefined);
+  const modern = await (await fetch(`${endpoint}?schema=2`)).json();
+  assert.deepEqual(modern, { ...entry, gitCode: true, supportedArchs: ["aarch64"] });
+
+  const invalid = await fixture(t, { gitCodeInstallerRepository: repository }, async () => Response.json({
+    packages: { "claude-desktop-macos-aarch64": { ...entry, sha256: "b".repeat(64) } },
+  }));
+  const fallback = await (await fetch(`${invalid.origin}/v1/installers/claude-desktop/macos/aarch64?schema=2`)).json();
+  assert.equal(fallback.sha256, invalid.manifest.sha256);
+  assert.equal(fallback.gitCode, undefined);
 });

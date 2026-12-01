@@ -20,8 +20,13 @@ pub struct InstallerManifest {
     pub platform: String,
     pub arch: String,
     pub supported_archs: Vec<String>,
+    #[serde(default)]
+    pub git_code: bool,
+    #[serde(default)]
     pub min_os_version: String,
+    #[serde(default)]
     pub version: String,
+    #[serde(default)]
     pub build: String,
     pub format: String,
     pub size: u64,
@@ -128,10 +133,6 @@ impl InstallerManifest {
                 .sha256
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            || self.version.is_empty()
-            || self.version.len() > 128
-            || self.build.is_empty()
-            || self.build.len() > 128
             || !matches!(
                 (self.platform.as_str(), self.format.as_str()),
                 ("macos", "dmg") | ("windows", "msix")
@@ -139,7 +140,31 @@ impl InstallerManifest {
         {
             return Err(message("安装包清单无效或与当前系统、芯片不匹配"));
         }
-        validate_service_url(&self.url)?;
+        let url = validate_service_url(&self.url)?;
+        if self.git_code {
+            let tag = format!("mirror-{app}-{}", self.sha256);
+            let segments: Vec<_> = url.path_segments().into_iter().flatten().collect();
+            let matching_asset = ["aarch64", "x86_64"]
+                .iter()
+                .any(|arch| segments.last().copied() == Some(format!("{app}-{arch}.dmg").as_str()));
+            if target.platform != "macos"
+                || url.host_str() != Some("gitcode.com")
+                || url.port().is_some()
+                || segments.len() != 6
+                || segments[2..5] != ["releases", "download", &tag]
+                || !matching_asset
+            {
+                return Err(message("GitCode 安装包地址无效"));
+            }
+            return Ok(());
+        }
+        if self.version.is_empty()
+            || self.version.len() > 128
+            || self.build.is_empty()
+            || self.build.len() > 128
+        {
+            return Err(message("安装包清单缺少有效版本"));
+        }
         if version_parts(&target.os_version)? < version_parts(&self.min_os_version)? {
             return Err(message(format!(
                 "此版本需要 {} {} 或更新系统，请升级系统后重试",
@@ -170,7 +195,7 @@ async fn manifest(
     validate_service_url(base)?;
     let mut response = http_client()?
         .get(format!(
-            "{}/v1/installers/{}/{}/{}",
+            "{}/v1/installers/{}/{}/{}?schema=2",
             base.trim_end_matches('/'),
             app,
             target.platform,
@@ -362,6 +387,19 @@ enum Transfer {
     Refresh,
 }
 
+fn allowed_download_redirect(url: &reqwest::Url, git_code: bool) -> bool {
+    if !git_code {
+        return validate_service_url(url.as_str()).is_ok();
+    }
+    // GitCode generates short-lived query parameters on its own file CDN.
+    url.scheme() == "https"
+        && url.port().is_none()
+        && matches!(url.host_str(), Some("gitcode.com" | "file-cdn.gitcode.com"))
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
+}
+
 async fn transfer(
     value: &InstallerManifest,
     path: &Path,
@@ -376,10 +414,10 @@ async fn transfer(
     if offset == value.size {
         return Ok(Transfer::Complete);
     }
+    let git_code = value.git_code;
     let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= 5
-                || validate_service_url(attempt.url().as_str()).is_err()
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() >= 5 || !allowed_download_redirect(attempt.url(), git_code)
             {
                 attempt.error("invalid download redirect")
             } else {
@@ -394,9 +432,12 @@ async fn transfer(
     let mut request = client.get(&value.url).header("Accept-Encoding", "identity");
     let expected_etag = format!("\"{}\"", value.sha256);
     if offset > 0 {
-        request = request
-            .header("Range", format!("bytes={offset}-"))
-            .header("If-Range", &expected_etag);
+        request = request.header("Range", format!("bytes={offset}-"));
+        // GitCode uses its own ETag. The release URL is tied to the full digest,
+        // and the assembled file is hashed before it can be mounted.
+        if !git_code {
+            request = request.header("If-Range", &expected_etag);
+        }
     }
     let mut response = match request.send().await {
         Ok(response) => response,
@@ -416,8 +457,9 @@ async fn transfer(
                     .get("content-range")
                     .and_then(|s| s.to_str().ok())
                     != Some(expected.as_str())
-                || response.headers().get("etag").and_then(|s| s.to_str().ok())
-                    != Some(expected_etag.as_str())
+                || (!git_code
+                    && response.headers().get("etag").and_then(|s| s.to_str().ok())
+                        != Some(expected_etag.as_str()))
             {
                 file.set_len(0)?;
                 return Err(actionable(
@@ -586,6 +628,7 @@ mod tests {
             platform: "macos".into(),
             arch: "aarch64".into(),
             supported_archs: vec!["aarch64".into(), "x86_64".into()],
+            git_code: false,
             min_os_version: "13.0".into(),
             version: "1.0".into(),
             build: "100".into(),
@@ -614,6 +657,34 @@ mod tests {
             version_parts("14").unwrap(),
             version_parts("14.0.0").unwrap()
         );
+    }
+
+    #[test]
+    fn gitcode_manifest_accepts_only_content_addressed_assets_and_its_cdn_redirect() {
+        let mut value = fixture("https://example.test/file".into());
+        value.git_code = true;
+        value.version.clear();
+        value.build.clear();
+        value.min_os_version.clear();
+        value.url = format!(
+            "https://gitcode.com/example/releases/releases/download/mirror-codex-{}/codex-aarch64.dmg",
+            value.sha256
+        );
+        value.validate("codex", &target()).unwrap();
+        let cdn =
+            reqwest::Url::parse("https://file-cdn.gitcode.com/releases/file.dmg?signature=example")
+                .unwrap();
+        assert!(allowed_download_redirect(&cdn, true));
+        assert!(!allowed_download_redirect(&cdn, false));
+        let wrong_host = reqwest::Url::parse(
+            "https://file-cdn.gitcode.com.example.test/file.dmg?signature=example",
+        )
+        .unwrap();
+        assert!(!allowed_download_redirect(&wrong_host, true));
+        value.sha256 = "a".repeat(64);
+        assert!(value.validate("codex", &target()).is_err());
+        value.git_code = false;
+        assert!(value.validate("codex", &target()).is_err());
     }
 
     #[tokio::test]
@@ -668,6 +739,19 @@ mod tests {
         value.sha256 = "a".repeat(64);
         assert!(transfer(&value, &path, &|_, _| {}).await.is_err());
         assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+        std::fs::write(&path, "0123").unwrap();
+        value.git_code = true;
+        assert!(matches!(
+            transfer(&value, &path, &|_, _| {}).await.unwrap(),
+            Transfer::Complete
+        ));
+        assert!(!seen
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .contains_key("If-Range"));
+        assert!(!hash_matches(&path, &value.sha256, value.size).unwrap());
         server.abort();
     }
 

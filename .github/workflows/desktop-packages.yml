@@ -15,6 +15,10 @@ on:
         options: [lab, production]
         default: lab
         required: true
+      publish:
+        description: Publish both production packages to GitCode
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -46,11 +50,18 @@ jobs:
       - name: Validate environment and updater signing key
         env:
           BUILD_ENVIRONMENT: ${{ inputs.environment }}
+          BUILD_PLATFORM: ${{ inputs.platform }}
+          PUBLISH_RELEASE: ${{ inputs.publish }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           node --input-type=module <<'NODE'
           import { buildEnvironment } from './scripts/build-environment.mjs';
           buildEnvironment(process.env.BUILD_ENVIRONMENT);
+          if (process.env.PUBLISH_RELEASE === 'true' &&
+              (process.env.BUILD_ENVIRONMENT !== 'production' || process.env.BUILD_PLATFORM !== 'all' ||
+               process.env.GITHUB_REF !== 'refs/heads/main')) {
+            throw new Error('Publishing requires main, production and all platforms.');
+          }
           if (!process.env.TAURI_SIGNING_PRIVATE_KEY?.trim()) {
             throw new Error('Missing TAURI_SIGNING_PRIVATE_KEY in the selected GitHub Environment');
           }
@@ -98,3 +109,44 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  publish:
+    name: Publish GitCode update
+    if: inputs.publish && inputs.environment == 'production' && inputs.platform == 'all' && github.ref == 'refs/heads/main'
+    needs: package
+    runs-on: ubuntu-24.04
+    environment: desktop-release
+    timeout-minutes: 60
+    concurrency:
+      group: launchone-gitcode-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506a # v2
+        with:
+          workspaces: src-tauri -> target
+          shared-key: verify-update
+      - run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --no-default-features --example verify_update
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: LaunchOne-production-macos-${{ github.run_number }}
+          path: release/macos
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: LaunchOne-production-windows-${{ github.run_number }}
+          path: release/windows
+      - name: Publish verified installers and update manifest
+        env:
+          GITCODE_RELEASE_REPOSITORY: ${{ vars.GITCODE_RELEASE_REPOSITORY }}
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+          LAUNCHONE_UPDATE_PUBLIC_KEY: ${{ vars.LAUNCHONE_UPDATE_PUBLIC_KEY }}
+        run: python3 scripts/publish-gitcode-update.py release src-tauri/target/debug/examples/verify_update
