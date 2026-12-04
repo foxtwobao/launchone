@@ -8,3 +8,10 @@
 !server/app.mjs
 !server/installers.mjs
 !server/main.mjs
+!server/download-page.mjs
+!server/gitcode-updates.mjs
+!server/installer-cache-worker.mjs
+!scripts/
+!scripts/cache-installers.mjs
+!scripts/installer-download.mjs
+!scripts/installer-sources.mjs

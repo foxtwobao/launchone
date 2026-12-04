@@ -1,5 +1,6 @@
 export type Mode = "tokenone" | "official";
 export type OpenOutcome = "opened" | "already_running" | "restart_required";
+export type InstallOutcome = "installed" | "codex_windows_download" | "claude_windows_download";
 
 export interface AppManifest {
   id: string;
@@ -48,7 +49,7 @@ export interface Bridge {
   restore(appId: string): Promise<void>;
   open(appId: string): Promise<OpenOutcome>;
   reopen(appId: string): Promise<void>;
-  install(appId: string): Promise<boolean>;
+  install(appId: string): Promise<InstallOutcome>;
   defaults(): Promise<{ appId: string; message: string; action?: import("./failure").RecoveryAction | null }[]>;
   checkUpdate(): Promise<UpdateInfo | null>;
   installUpdate(): Promise<void>;

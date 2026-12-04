@@ -160,12 +160,17 @@ export default function App({ api = defaultBridge }: { api?: Bridge }) {
     setProgress({ appId, stage: "starting", message: kind === "open" ? "正在打开" : kind === "reopen" ? "正在重新打开应用" : kind === "install" ? "正在安装" : "正在切换" });
     try {
       if (kind === "install") {
-        const installed = await api.install(appId);
-        if (installed) {
+        const outcome = await api.install(appId);
+        if (outcome === "installed") {
           const next = await refresh();
           if (next.account) await prepareDefaults();
         }
-        setNotices(prev => ({ ...prev, [appId]: installed ? "安装完成。登录 IDONE 后可连接 TokenOne；已登录时会自动准备。" : "已打开官方安装入口，完成安装后返回这里，继续为你配置。" }));
+        const notice = outcome === "installed"
+          ? "安装完成。登录 IDONE 后可连接 TokenOne；已登录时会自动准备。"
+          : outcome === "claude_windows_download"
+            ? "已打开 Claude 官方安装包下载。请运行下载的安装程序，完成后点「重新检测」。"
+            : "已打开 Codex 安装包下载。离线许可证已保存到“下载”文件夹；请将安装包也保存到该文件夹，完成安装后点「重新检测」。";
+        setNotices(prev => ({ ...prev, [appId]: notice }));
       } else if (kind === "open") {
         const outcome = await api.open(appId);
         if (outcome !== "opened") setReopenPrompt({ appIds: [appId], alreadyRunning: outcome === "already_running" });

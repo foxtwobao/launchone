@@ -12,6 +12,7 @@ use std::time::Duration;
 use tokio::process::Command;
 
 const MAX_INSTALLER_SIZE: u64 = 5 * 1024 * 1024 * 1024;
+const MAX_AUXILIARY_FILE_SIZE: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -247,6 +248,45 @@ pub struct DownloadedInstaller {
     pub path: PathBuf,
     task_directory: PathBuf,
     _lock: File,
+}
+
+pub async fn download_auxiliary_file(url: &str, path: &Path) -> Result<()> {
+    validate_service_url(url)?;
+    let client = http_client()?;
+    let mut response = client.get(url).send().await.map_err(|_| {
+        actionable(
+            "无法下载 Codex 离线许可证，请检查网络后重试",
+            RecoveryAction::Retry,
+        )
+    })?;
+    if !response.status().is_success() {
+        return Err(actionable(
+            "无法下载 Codex 离线许可证，请稍后重试",
+            RecoveryAction::Retry,
+        ));
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_AUXILIARY_FILE_SIZE as u64)
+    {
+        return Err(message("Codex 离线许可证文件大小异常"));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| message("无法读取 Codex 离线许可证"))?
+    {
+        if bytes.len() + chunk.len() > MAX_AUXILIARY_FILE_SIZE {
+            return Err(message("Codex 离线许可证文件大小异常"));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.is_empty() {
+        return Err(message("Codex 离线许可证文件为空"));
+    }
+    atomic_write(path, &bytes)
+        .map_err(|_| actionable("无法保存 Codex 离线许可证，请检查“下载”文件夹权限", RecoveryAction::Retry))
 }
 
 impl DownloadedInstaller {
@@ -685,6 +725,55 @@ mod tests {
         assert!(value.validate("codex", &target()).is_err());
         value.git_code = false;
         assert!(value.validate("codex", &target()).is_err());
+    }
+
+    #[tokio::test]
+    async fn auxiliary_download_saves_small_successful_response_without_opening_it() {
+        async fn serve() -> &'static str {
+            "<License>offline</License>"
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(
+            axum::serve(listener, Router::new().route("/license", get(serve))).into_future(),
+        );
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ChatGPT-License.xml");
+
+        download_auxiliary_file(&format!("http://{addr}/license"), &path)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"<License>offline</License>"
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn auxiliary_download_rejects_http_errors_without_replacing_existing_file() {
+        async fn serve() -> Response<Body> {
+            Response::builder()
+                .status(404)
+                .body(Body::from("not found"))
+                .unwrap()
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(
+            axum::serve(listener, Router::new().route("/license", get(serve))).into_future(),
+        );
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ChatGPT-License.xml");
+        std::fs::write(&path, "previous").unwrap();
+
+        assert!(download_auxiliary_file(&format!("http://{addr}/license"), &path)
+            .await
+            .is_err());
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"previous");
+        server.abort();
     }
 
     #[tokio::test]

@@ -18,7 +18,9 @@ export async function downloadOfficial(adapter, sourceUrl, file, { request = fet
     break;
   }
   if (response.status === 304 && previous?.sha256) { await response.body?.cancel(); return { unchanged: true }; }
-  if (response.status !== 200 || !response.body || /(?:text\/|html|json)/i.test(response.headers.get("content-type") || "")) {
+  const contentType = response.headers.get("content-type") || "";
+  const licenseXml = adapter.format === "xml" && /^(?:text|application)\/xml(?:;|$)/i.test(contentType);
+  if (response.status !== 200 || !response.body || (!licenseXml && /(?:text\/|html|json)/i.test(contentType))) {
     await response.body?.cancel();
     throw new Error("Official installer download unavailable or returned a document");
   }

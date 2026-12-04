@@ -16,7 +16,7 @@ function setup(overrides:Partial<Snapshot>={}, changes:Partial<Bridge>={}) {
     openTokenonePortal:vi.fn(async()=>{}),cancelLogin:vi.fn(async()=>{}),logout:vi.fn(async()=>{snapshot.account=null;}),
     enable:vi.fn(async(id)=>{snapshot.apps.find(a=>a.manifest.id===id)!.mode="tokenone";}),
     official:vi.fn(async(id)=>{snapshot.apps.find(a=>a.manifest.id===id)!.mode="official";}),
-    restore:vi.fn(async()=>{}),open:vi.fn(async(id)=>snapshot.apps.find(a=>a.manifest.id===id)!.restartRequired ? "restart_required" as const : "opened" as const),reopen:vi.fn(async(id)=>{snapshot.apps.find(a=>a.manifest.id===id)!.restartRequired=false;}),install:vi.fn(async()=>true),defaults:vi.fn(async()=>[]),
+    restore:vi.fn(async()=>{}),open:vi.fn(async(id)=>snapshot.apps.find(a=>a.manifest.id===id)!.restartRequired ? "restart_required" as const : "opened" as const),reopen:vi.fn(async(id)=>{snapshot.apps.find(a=>a.manifest.id===id)!.restartRequired=false;}),install:vi.fn(async()=>"installed" as const),defaults:vi.fn(async()=>[]),
     checkUpdate:vi.fn(async()=>null),installUpdate:vi.fn(async()=>{}),subscribe:vi.fn(async()=>()=>{}),...changes,
   };
   const view=render(<App api={api}/>);
@@ -96,13 +96,35 @@ test("默认准备失败呈现在对应卡片，不伪报成功",async()=>{
   expect(await screen.findByRole("alert")).toHaveTextContent("默认接入失败");await idle();
   expect(screen.getByRole("button",{name:"Future Tool：官方订阅"})).toHaveAttribute("aria-pressed","true");
 });
-test("未安装提供安装按钮，下载页面不算安装成功",async()=>{
-  const app=tool();app.installed=false;app.mode=null;
-  const {api}=setup({account:null,apps:[app]}, {install:vi.fn(async()=>false)});
-  await userEvent.click(await screen.findByRole("button",{name:"Future Tool：安装"}));
-  expect(await screen.findByText(/已打开官方安装入口/)).toBeVisible();
-  expect(screen.queryByRole("button",{name:"Future Tool：打开"})).not.toBeInTheDocument();
-  expect(api.enable).not.toHaveBeenCalled();
+test("Codex 离线下载不展示许可证 XML 页面并提示许可证已在后台保存",async()=>{
+  const app=tool("codex","Codex");app.installed=false;app.mode=null;
+  const {api}=setup({account:null,apps:[app]}, {install:vi.fn(async()=>"codex_windows_download" as const)});
+  await userEvent.click(await screen.findByRole("button",{name:"Codex：安装"}));
+  expect(await screen.findByText(/许可证已保存到“下载”文件夹/)).toBeVisible();
+  expect(screen.queryByText(/ChatGPT-License\.xml/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:"Codex：打开"})).not.toBeInTheDocument();
+  expect(api.defaults).not.toHaveBeenCalled();
+});
+test("Claude 官方下载等待用户安装，不误报完成或触发配置",async()=>{
+  const app=tool("claude-desktop","Claude");app.installed=false;app.mode=null;
+  const {api,snapshot}=setup({account:null,apps:[app]}, {install:vi.fn(async()=>"claude_windows_download" as const)});
+  await userEvent.click(await screen.findByRole("button",{name:"Claude：安装"}));
+  expect(await screen.findByText(/已打开 Claude 官方安装包下载/)).toBeVisible();
+  expect(screen.queryByText(/许可证|安装完成/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:"Claude：打开"})).not.toBeInTheDocument();
+  expect(api.defaults).not.toHaveBeenCalled();expect(api.enable).not.toHaveBeenCalled();
+  snapshot.apps[0].installed=true;
+  await userEvent.click(screen.getByRole("button",{name:"重新检测"}));
+  expect(await screen.findByRole("button",{name:"Claude：打开"})).toBeEnabled();
+});
+test("Claude 下载入口打开失败时允许重试安装",async()=>{
+  const app=tool("claude-desktop","Claude");app.installed=false;app.mode=null;
+  const {api}=setup({account:null,apps:[app]}, {install:vi.fn().mockRejectedValueOnce("无法打开安装包下载链接").mockResolvedValue("claude_windows_download")});
+  await userEvent.click(await screen.findByRole("button",{name:"Claude：安装"}));
+  expect(await screen.findByRole("alert")).toHaveTextContent("无法打开安装包下载链接");
+  await userEvent.click(screen.getByRole("button",{name:"重试"}));
+  expect(await screen.findByText(/已打开 Claude 官方安装包下载/)).toBeVisible();
+  expect(api.install).toHaveBeenCalledTimes(2);expect(api.enable).not.toHaveBeenCalled();
 });
 test("浏览器预览不伪造安装和登录",async()=>{
   setup({account:null,desktop:false,loginReady:false});
@@ -257,7 +279,7 @@ test("开户失败保留对应应用重试入口，未配置门户时不展示�
 
 test("安装中断的重试仍执行安装，不能误触发配置",async()=>{
   const app=tool();app.installed=false;app.mode=null;
-  const {api}=setup({apps:[app],account:null},{install:vi.fn().mockRejectedValueOnce("下载中断，请重试").mockResolvedValue(false)});
+  const {api}=setup({apps:[app],account:null},{install:vi.fn().mockRejectedValueOnce("下载中断，请重试").mockResolvedValue("installed")});
   await userEvent.click(await screen.findByRole("button",{name:"Future Tool：安装"}));
   await userEvent.click(await screen.findByRole("button",{name:"重试"}));
   await waitFor(()=>expect(api.install).toHaveBeenCalledTimes(2));

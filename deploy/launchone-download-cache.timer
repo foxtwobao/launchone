@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh official installer cache daily at 01:00 China time
+
+[Timer]
+OnCalendar=*-*-* 01:00:00 Asia/Shanghai
+Persistent=true
+AccuracySec=1s
+Unit=launchone-download-cache.service
+
+[Install]
+WantedBy=timers.target

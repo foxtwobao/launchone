@@ -1,5 +1,15 @@
-# Replace the host and upstream before importing. Both proxies preserve paths.
-downloads.example.com {
+# Add your existing "import agentone_cloudflare_tls" inside the download site
+# when using Cloudflare DNS certificates. Mount the worker cache read-only here.
+downloads.agentone.work {
+	@manualInstallers {
+		method GET HEAD
+		path /codex/windows/x64/ChatGPT-x64.msix /codex/windows/x64/ChatGPT-License.xml /codex/macos/ChatGPT.dmg /claude/windows/x64/Claude.msix /claude/windows/arm64/Claude.msix /claude/macos/Claude.dmg
+	}
+	handle @manualInstallers {
+		root * /var/lib/launchone/manual-downloads
+		header Cache-Control "public, max-age=300"
+		file_server
+	}
 	@packages path /downloads/files/* /updates/files/*
 	handle @packages {
 		reverse_proxy 127.0.0.1:55400 {

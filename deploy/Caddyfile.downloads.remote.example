@@ -1,0 +1,14 @@
+# Public Caddy on a separate server. Replace the origin private IP as needed.
+downloads.agentone.work {
+	# Keep your existing: import agentone_cloudflare_tls
+	@installers {
+		method GET HEAD
+		path /codex/windows/x64/ChatGPT-x64.msix /codex/windows/x64/ChatGPT-License.xml /codex/macos/ChatGPT.dmg /claude/windows/x64/Claude.msix /claude/windows/arm64/Claude.msix /claude/macos/Claude.dmg
+	}
+	handle @installers {
+		reverse_proxy http://10.60.0.1:55401
+	}
+	handle {
+		respond 404
+	}
+}
