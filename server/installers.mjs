@@ -1,6 +1,7 @@
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { z } from "zod";
+import { createGitCodeFeed } from "./gitcode-updates.mjs";
 
 export const apps = ["codex", "claude-desktop"];
 export const platforms = ["macos", "windows"];
@@ -16,6 +17,28 @@ export const installerSchema = z.object({
 }).refine(m => m.supportedArchs.includes(m.arch))
   .refine(m => (m.platform === "macos" && m.format === "dmg") || (m.platform === "windows" && m.format === "msix"))
   .refine(m => validFilePath(m));
+
+const gitCodeInstallerSchema = z.object({
+  app: z.enum(apps), platform: z.literal("macos"), arch: z.enum(architectures),
+  format: z.literal("dmg"), size: z.number().int().positive().max(4 * 1024 ** 3),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/), url: z.string(),
+});
+
+export function createGitCodeInstallerFeed(repository, request) {
+  const url = `https://api.gitcode.com/api/v5/repos/${repository}/raw/installers.json?ref=installers-production`;
+  return createGitCodeFeed(url, request, body => {
+    const { packages } = z.object({ packages: z.record(z.string(), gitCodeInstallerSchema) }).parse(JSON.parse(body));
+    for (const [key, entry] of Object.entries(packages)) {
+      const { app, platform, arch, sha256, url } = entry;
+      const base = `https://gitcode.com/${repository}/releases/download/mirror-${app}-${sha256}/`;
+      const names = architectures.map(target => `${base}${app}-${target}.dmg`);
+      if (key !== `${app}-${platform}-${arch}` || !names.includes(url)) {
+        throw new Error("GitCode installer does not match its immutable release URL");
+      }
+    }
+    return packages;
+  });
+}
 
 export function installerFile(m) {
   const name = m.app === "codex" ? "Codex" : "Claude";
@@ -43,12 +66,21 @@ export async function regularFile(root, file) {
   if (rel.startsWith(`..${sep}`) || rel === "..") throw new InstallerError(404, "NOT_FOUND");
   return resolved;
 }
-export function registerInstallers(app, config) {
+export function registerInstallers(app, config, gitCodeFeed) {
   app.get("/v1/installers/:app/:platform/:arch", async (req, res, next) => {
     try {
       const p = req.params;
       if (!apps.includes(p.app) || !platforms.includes(p.platform) || !architectures.includes(p.arch) || (p.app === "codex" && p.platform === "windows")) {
         throw new InstallerError(404, "INSTALLER_UNSUPPORTED");
+      }
+      if (gitCodeFeed && req.query.schema === "2" && p.platform === "macos") {
+        const packages = await gitCodeFeed.get().catch(() => undefined);
+        const installer = packages?.[`${p.app}-${p.platform}-${p.arch}`];
+        if (installer) {
+          return res.set("Cache-Control", "public, max-age=60").json({
+            ...installer, supportedArchs: [installer.arch], gitCode: true,
+          });
+        }
       }
       if (!config.installerDirectory || !config.downloadBaseUrl) throw new InstallerError(503, "INSTALLER_UNAVAILABLE");
       const file = await regularFile(join(config.installerDirectory, "manifests"), `${p.app}/${p.platform}/${p.arch}.json`);

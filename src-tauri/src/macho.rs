@@ -39,8 +39,7 @@ fn name(cpu: u32) -> Option<&'static str> {
     }
 }
 
-pub fn architectures(path: &Path) -> Result<Vec<String>> {
-    let mut file = File::open(path)?;
+fn slices(file: &mut File) -> Result<Vec<(&'static str, u64, u64)>> {
     let length = file.metadata()?.len();
     let mut header = [0; 8];
     file.read_exact(&mut header).map_err(|_| invalid())?;
@@ -55,7 +54,7 @@ pub fn architectures(path: &Path) -> Result<Vec<String>> {
             }
             return Ok(name(thin_cpu(&header)?)
                 .into_iter()
-                .map(str::to_owned)
+                .map(|arch| (arch, 0, length))
                 .collect());
         }
     };
@@ -97,12 +96,74 @@ pub fn architectures(path: &Path) -> Result<Vec<String>> {
             return Err(invalid());
         }
         if let Some(arch) = name(cpu) {
-            if !result.iter().any(|value| value == arch) {
-                result.push(arch.into());
+            if !result.iter().any(|(value, _, _)| *value == arch) {
+                result.push((arch, offset, size));
             }
         }
     }
     Ok(result)
+}
+
+pub fn architectures(path: &Path) -> Result<Vec<String>> {
+    Ok(slices(&mut File::open(path)?)?
+        .into_iter()
+        .map(|(arch, _, _)| arch.into())
+        .collect())
+}
+
+pub fn minimum_system_version(path: &Path, arch: &str) -> Result<[u64; 4]> {
+    let mut file = File::open(path)?;
+    let (_, offset, size) = slices(&mut file)?
+        .into_iter()
+        .find(|(name, _, _)| *name == arch)
+        .ok_or_else(|| message("官方桌面安装包不支持当前芯片，未安装"))?;
+    let mut header = [0; 32];
+    if size < header.len() as u64 {
+        return Err(invalid());
+    }
+    file.seek(SeekFrom::Start(offset))?;
+    file.read_exact(&mut header).map_err(|_| invalid())?;
+    let little = match header[..4] {
+        [0xcf, 0xfa, 0xed, 0xfe] => true,
+        [0xfe, 0xed, 0xfa, 0xcf] => false,
+        _ => return Err(invalid()),
+    };
+    let count = u32_at(&header[16..20], little);
+    let bytes = u32_at(&header[20..24], little) as usize;
+    if bytes as u64 > size - header.len() as u64 || bytes > 16 * 1024 * 1024 {
+        return Err(invalid());
+    }
+    let mut commands = vec![0; bytes];
+    file.read_exact(&mut commands).map_err(|_| invalid())?;
+    let mut commands = commands.as_slice();
+    let mut minimum = 0;
+    for _ in 0..count {
+        if commands.len() < 8 {
+            return Err(invalid());
+        }
+        let command = u32_at(&commands[..4], little);
+        let size = u32_at(&commands[4..8], little) as usize;
+        if size < 8 || size > commands.len() {
+            return Err(invalid());
+        }
+        let (current, rest) = commands.split_at(size);
+        // LC_BUILD_VERSION with PLATFORM_MACOS, or legacy LC_VERSION_MIN_MACOSX.
+        if command == 0x32 && size >= 24 && u32_at(&current[8..12], little) == 1 {
+            minimum = minimum.max(u32_at(&current[12..16], little));
+        } else if command == 0x24 && size >= 16 {
+            minimum = minimum.max(u32_at(&current[8..12], little));
+        }
+        commands = rest;
+    }
+    if minimum == 0 {
+        return Err(message("无法确认安装包需要的 macOS 版本，未安装"));
+    }
+    Ok([
+        (minimum >> 16).into(),
+        ((minimum >> 8) & 255).into(),
+        (minimum & 255).into(),
+        0,
+    ])
 }
 
 #[cfg(test)]
@@ -124,6 +185,26 @@ mod tests {
         assert_eq!(inspect(&thin(0x0100000c)).unwrap(), ["aarch64"]);
         assert_eq!(inspect(&thin(0x01000007)).unwrap(), ["x86_64"]);
         assert!(inspect(&[0; 32]).is_err());
+    }
+
+    #[test]
+    fn reads_the_target_macos_deployment_version_and_rejects_invalid_load_commands() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut bytes = thin(0x0100000c);
+        bytes[16..20].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[20..24].copy_from_slice(&24_u32.to_le_bytes());
+        for word in [0x32_u32, 24, 1, 0x000e0201, 0x000f0000, 0] {
+            bytes.extend(word.to_le_bytes());
+        }
+        std::fs::write(file.path(), &bytes).unwrap();
+        assert_eq!(
+            minimum_system_version(file.path(), "aarch64").unwrap(),
+            [14, 2, 1, 0]
+        );
+        assert!(minimum_system_version(file.path(), "x86_64").is_err());
+        bytes[36..40].copy_from_slice(&4_u32.to_le_bytes());
+        std::fs::write(file.path(), bytes).unwrap();
+        assert!(minimum_system_version(file.path(), "aarch64").is_err());
     }
     #[test]
     fn universal_checks_each_slice_not_just_the_table() {

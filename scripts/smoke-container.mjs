@@ -77,13 +77,18 @@ try {
   });
   assert.equal(credentials.status, 401, "Credentials must still require login");
 
+  const download = await get("/download");
+  assert.equal(download.status, 503, "The download page needs a published manifest");
+  assert.match(download.headers.get("Content-Type"), /^text\/html/);
+  assert.match(await download.text(), /查看 GitCode 发行版/);
+
   const files = JSON.parse(docker([
     "exec", name, "node", "--input-type=module", "-e",
     "import fs from 'node:fs'; console.log(JSON.stringify({uid:process.getuid(),app:fs.readdirSync('/app').sort(),server:fs.readdirSync('/app/server').sort(),scripts:fs.readdirSync('/app/scripts').sort()}))",
   ]));
   assert.notEqual(files.uid, 0, "Service must run as a non-root user");
   assert.deepEqual(files.app, ["node_modules", "package-lock.json", "package.json", "scripts", "server"]);
-  assert.deepEqual(files.server, ["app.mjs", "installer-cache-worker.mjs", "installers.mjs", "main.mjs"]);
+  assert.deepEqual(files.server, ["app.mjs", "download-page.mjs", "gitcode-updates.mjs", "installer-cache-worker.mjs", "installers.mjs", "main.mjs"]);
   assert.deepEqual(files.scripts, ["cache-installers.mjs", "installer-download.mjs", "installer-sources.mjs"]);
   docker(["exec", name, "flock", "--version"]);
   docker(["exec", name, "node", "--input-type=module", "-e",
@@ -96,7 +101,7 @@ try {
     await pause();
   }
   assert.equal(status, "healthy", "Docker health check did not pass with the runtime port");
-  console.log("Container smoke passed: health, public config, authentication, non-root user and image contents.");
+  console.log("Container smoke passed: health, public config, authentication, download page, non-root user and image contents.");
 } finally {
   if (created) {
     // Only the unique container created by this invocation may be removed.

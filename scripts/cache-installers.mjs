@@ -22,8 +22,7 @@ export function cacheJobs(env = process.env) {
       ...getAdapter("claude-desktop", "windows", arch === "x64" ? "x86_64" : "aarch64"),
       id: `claude-windows-${arch}`, path: `claude/windows/${arch}/Claude.msix`,
     })),
-    { ...claude, id: "claude-macos", path: "claude/macos/Claude.dmg",
-      sourceUrl: "https://claude.ai/api/desktop/darwin/universal/dmg/latest/redirect" },
+    { ...claude, id: "claude-macos", path: "claude/macos/Claude.dmg" },
   ];
   return jobs.map(job => ({ ...job, sourceUrl: allowedSource(
     env[`LAUNCHONE_CACHE_${job.id.replaceAll("-", "_").toUpperCase()}_SOURCE_URL`] || job.sourceUrl, job,

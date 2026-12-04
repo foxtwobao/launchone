@@ -1,5 +1,7 @@
 # LaunchOne 打包操作说明
 
+> 本文记录构建和发布步骤。Codex／Claude 的下载及升级改造见 [安装、更新与发布方案](official-download-mirror-plan.md)。
+
 给用户发正式安装包，按下面第 1～5 步配置一次，以后直接点按钮打包。只做内网测试，可以跳到[内部测试包](#内部测试包lab)。
 
 配置分两个地方：**GitHub 保存打包和签名材料，服务端环境变量保存登录及模型设置**。以后换模型、换 TokenOne 地址，只改服务端环境变量并重新创建服务容器，不用重新打包。这些由维护者填写，使用安装包的用户不用配置。
@@ -144,7 +146,7 @@ Windows 测试包和正式包都可以直接构建，不需要 `DESKTOP_WIN_*` �
 | Windows | `.exe` 安装包，目前为 x64 | 对应 `.sig` 留作应用内更新 |
 | 两端 | — | `SHA256SUMS.txt` 是下载完整性校验清单 |
 
-打包结果在 Actions 中保留 **14 天**，需要长期保存就及时下载。这个按钮负责生成安装包；要让已安装用户看到新版本，还要完成下面的[发布应用内更新](#发布应用内更新目前为-lab)。
+打包结果在 Actions 中保留 **14 天**。正式发布时按下文勾选 [发布到 GitCode](#发布正式版应用内更新)。
 
 ## 内部测试包（lab）
 
@@ -230,7 +232,7 @@ curl -fsS http://127.0.0.1:55400/health
 
 在 Reseller 后台给 LaunchOne 创建独立服务应用，取得 `RESELLER_APP_CREDENTIAL`，权限填 `keys:ensure`，允许的 issuer 与 `IDONE_ISSUER` 一致，精确回调填 `https://你的LaunchOne域名/auth/reseller/callback`。为应用设置可用的默认分组，并确认两个默认模型在该分组中可用。容器不需要苹果证书或 LaunchOne 更新签名私钥。
 
-应用内更新和官方安装包镜像的环境变量先留空；准备好文件后，再按 `.env.example` 中的路径启用。`data/` 只放可分发的安装包和清单，容器以只读方式挂载。更新镜像时运行 `docker compose pull && docker compose up -d`；只修改环境变量时运行 `docker compose up -d`。
+正式版更新和 Codex／Claude 的 macOS 安装包均可配置为从 GitCode 读取公开清单。Lab 更新和旧安装包镜像继续使用本地文件，`data/` 以只读方式挂载。更新镜像时运行 `docker compose pull && docker compose up -d`。只修改环境变量时运行 `docker compose up -d`。 [安装包镜像部署](installer-mirror-operations.md)
 
 直接用 `docker run` 部署时，把环境变量保存在服务器的 `/opt/launchone/server.env`，首次运行可用：
 
@@ -242,11 +244,24 @@ docker run -d --env-file /opt/launchone/server.env -e HOST=0.0.0.0 -e PORT=55400
 
 如果以后把 Lab 服务迁入 Docker，还需将 Lab 根证书只读挂载进容器，并用 `NODE_EXTRA_CA_CERTS` 指向该证书文件，让容器能信任 Lab 的 HTTPS。当前 Lab 仍按现有 Node／systemd 方式运行。
 
-如果启用安装包镜像或应用更新下载，用 volume 挂载对应的数据目录，并让环境变量中的目录路径指向容器内的挂载位置。更新镜像或修改环境变量后，需自行重新创建服务容器；已有 Compose 部署继续使用 `docker compose pull` 和 `docker compose up -d`。
+如果启用官方安装包镜像或本地 Lab 更新，用 volume 挂载对应的数据目录，并让环境变量中的目录路径指向容器内的挂载位置。
 
-## 发布应用内更新（目前为 Lab）
+## 发布正式版应用内更新
 
-本节是把测试包发布到现有 Lab 更新服务。**当前仓库只提供 Lab 的发布命令，正式版更新服务还需单独部署。** 正式安装包可以按第 5 步生成和分发；GitHub 打包成功不代表正式版已自动上线更新。
+1. 在 GitCode 创建公开的普通发布仓库 `foxtwobao/launchone-releases`，用 README 初始化默认分支。发布标签在这个仓库自己的提交上创建。
+2. 在 GitHub 的 `desktop-release` Environment 中将 variable `GITCODE_RELEASE_REPOSITORY` 设为 `foxtwobao/launchone-releases`，将有该仓库写权限的 GitCode PAT 保存为 secret `GITCODE_TOKEN`。令牌账号需要与发布仓库的个人命名空间一致。
+3. 在 `main` 同步更新 `package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 和 `src-tauri/Cargo.lock` 中的应用版本，然后手动运行 **Desktop packages**，选 `production`、`all`，勾选 `publish`。
+4. 首次发布成功后，在正式服务设置 `LAUNCHONE_GITCODE_RELEASE_REPOSITORY=foxtwobao/launchone-releases` 并重建服务容器。以后发布只更新 GitCode，无需重建服务。
+
+发布任务校验本地 SHA-256 和两个更新包的 Tauri 签名及签名版本。它将 macOS DMG、macOS 更新归档、Windows EXE、更新签名以及 SHA-256 清单上传到 GitCode 的 `v<版本号>` Release，再匿名下载核对大小和 SHA-256。所有文件可下载且校验通过后，才切换 `main` 分支的 `latest.json`。其中 `macos`、`windows` 各自提供版本、更新包及签名，并用 `downloadUrl`、`downloadSize`、`downloadFormat`、`downloadSha256` 描述首次安装包。附件已存在时会校验现有文件，内容变化需要升版本重新发布。遇到临时上传或访问故障，可在原 Actions 运行中重试失败的发布任务。
+
+正式服务每 5 分钟刷新 GitCode 清单，获取失败时继续使用进程内上一次有效的清单。服务刚启动且尚未拿到任何清单时，更新检查返回暂时不可用。客户端使用原更新接口，直接下载 GitCode 上的更新包并验签。
+
+首次安装用户访问正式服务的 `/download` 页面，选择 macOS 通用版或 Windows x64 版。页面展示当前版本和包大小，下载按钮直达 GitCode 附件。匿名接口 `GET /v1/downloads/launchone` 返回同一份清单的版本和首次下载信息。旧清单仍能供应用内更新使用，下载页会提供 [查看 GitCode 发行版](https://gitcode.com/foxtwobao/launchone-releases/releases) 的入口。同版本重试可以在重新核验附件后补齐缺失的下载条目。
+
+## 发布 Lab 应用内更新
+
+Lab 安装包使用独立的服务和签名公钥，通过内网更新服务分发。
 
 ### 服务机只配置一次
 

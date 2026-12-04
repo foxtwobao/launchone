@@ -1,0 +1,15 @@
+# Read-only origin on the LaunchOne server; publish only on its private IP.
+:80 {
+	@installers {
+		method GET HEAD
+		path /codex/windows/x64/ChatGPT-x64.msix /codex/windows/x64/ChatGPT-License.xml /codex/macos/ChatGPT.dmg /claude/windows/x64/Claude.msix /claude/windows/arm64/Claude.msix /claude/macos/Claude.dmg
+	}
+	handle @installers {
+		root * /srv
+		header Cache-Control "public, max-age=300"
+		file_server
+	}
+	handle {
+		respond 404
+	}
+}

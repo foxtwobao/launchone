@@ -3,12 +3,17 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir, rm, writeFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { getAdapter } from "./installer-sources.mjs";
 
 const cache = await import("./cache-installers.mjs").catch(() => ({}));
 const msix = Buffer.from("PK\x03\x04official-installer");
 const dmg = Buffer.concat([Buffer.from("official-dmg"), Buffer.from("koly"), Buffer.alloc(508)]);
 const license = Buffer.from('<?xml version="1.0"?><License><Data>official</Data></License>');
 const bodyFor = job => job.format === "msix" ? msix : job.format === "dmg" ? dmg : license;
+test("Claude Mac cache follows the current official adapter entry point", () => {
+  assert.equal(cache.cacheJobs({}).find(job => job.id === "claude-macos").sourceUrl,
+    getAdapter("claude-desktop", "macos", "aarch64").sourceUrl);
+});
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), "launchone-cache-"));
   t.after(() => rm(root, { recursive: true, force: true }));

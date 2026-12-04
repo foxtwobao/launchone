@@ -1,5 +1,17 @@
 # 官方安装包镜像部署与运行
 
+## GitCode 镜像
+
+GitHub Actions 的 **Mirror official installers to GitCode** 每 6 小时检查一次，也可以手动从 `main` 运行。工作流复用 `desktop-release` 的 `GITCODE_RELEASE_REPOSITORY` 和 `GITCODE_TOKEN`。由 GitHub runner 访问 OpenAI 和 Anthropic 的官方下载入口。GitCode 接收原始 DMG 附件，供客户端直接下载。
+
+任务跳过未变化的内容，将新 DMG 上传到 GitCode 的镜像预发布，匿名下载核对大小和 SHA-256，再推进 `installers-production` 分支的 `installers.json`。某个来源失败时保留该组合的旧清单。
+
+当前镜像覆盖 Codex 的 Apple Silicon 和 Intel 包，以及 Claude 的通用包。Windows 镜像待单独启用。首次同步成功后，在 LaunchOne 服务环境设置 `LAUNCHONE_GITCODE_INSTALLER_REPOSITORY=foxtwobao/launchone-releases` 并重建服务。支持新清单的桌面版通过原安装接口查询，再直接从 GitCode 下载；安装前在本机检查 SHA-256、官方签名、发布者、应用身份、实际架构及系统要求。
+
+旧客户端继续读取本地镜像清单。迁移时先保留旧镜像配置，待使用新桌面版的客户端完成迁移后再停用旧定时任务。首次试运行时核对每种真实 DMG 的匿名完整下载和 Range 续传，再在相应 Mac 上通过 LaunchOne 完成安装。
+
+## 本地镜像兼容路径
+
 镜像代码已接入服务端、同步任务和客户端。部署域名、存储目录及 GitHub 校验凭据后才会产生可下载的清单；仓库中的配置模板不表示服务已上线。macOS / Windows 的原生校验和安装仍需在对应系统验收。
 
 ## 当前范围
@@ -84,6 +96,34 @@ volumes:
 （如 `import agentone_cloudflare_tls`）。不要同时保留原来的相同路径代理规则。
 Caddy 只暴露六个文件；`.state`、锁和临时文件均不可访问。文件支持 GET、HEAD、
 Range，请检查新包下载、HEAD、断点续传以及未授权路径 404。
+
+#### Caddy 与 LaunchOne 在不同服务器
+
+不同宿主机的目录映射不共享。缓存仍放在 LaunchOne 服务器的
+`/opt/launchone/data/manual-downloads`。在该服务器增加只读文件源站：
+
+```yaml
+  installer-files:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "10.60.0.1:55401:80"
+    volumes:
+      - /opt/launchone/data/manual-downloads:/srv:ro
+      - /opt/launchone/Caddyfile.cache-origin:/etc/caddy/Caddyfile:ro
+```
+
+将 `deploy/Caddyfile.cache-origin` 放到宿主机上述配置路径，`installer-cache`
+的目录映射使用 `/opt/launchone/data/manual-downloads:/cache`。
+`10.60.0.1` 示例来自现有 LaunchOne 端口配置，应换成实际可被公网 Caddy 访问的
+LaunchOne 主机内网 IP；主机上必须有这个地址。防火墙只允许 Caddy 主机访问 55401，
+使用可信内网或加密隧道，不开放公网文件端口。
+
+公网 Caddy 使用 `deploy/Caddyfile.downloads.remote.example` 的配置，保留已有
+`import agentone_cloudflare_tls`，六个路径保持原样转发到
+`http://10.60.0.1:55401`。它不需要挂载缓存目录，也不直接回源官网。
+源站同样只暴露六个文件，不暴露状态或临时文件。55400 仍是登录/API 服务端口，
+不能代替这里的 55401 文件源站。
 
 #### 宿主机 systemd 部署（与 Docker worker 二选一）
 
