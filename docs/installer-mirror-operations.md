@@ -5,11 +5,45 @@
 ## 当前范围
 
 - macOS：Codex / ChatGPT 与 Claude 的官方完整 DMG，按 Intel / Apple Silicon 请求清单；Universal 包需包含请求的架构。
-- Claude Windows：已提供官方 MSIX 下载适配器、原生校验及安装路径。发布者精确固定及完整安装依赖尚未验收，适配器暂不发布此组合。
-- Codex Windows：没有经过确认的完整离线安装渠道，返回不支持。
+- Claude Windows：与 Codex 类似，LaunchOne 根据本机架构打开 `downloads.agentone.work` 上的官方 MSIX，由用户手动安装，不经过安装包镜像清单。原有自动安装镜像适配器因发布者精确固定及完整安装依赖尚未验收，继续保持禁用。
+- Codex Windows x64：LaunchOne 打开 `downloads.agentone.work` 上的 MSIX 和离线许可证，由用户手动安装；清单接口仍返回不支持。Windows ARM64 暂不提供此入口。
 - LaunchOne 首期发行目标仍为 macOS Universal 和 Windows x64；协议中的 Windows ARM64 能力不代表已经发行或验收 ARM64 客户端。
 
 镜像校验来源、官方签名、应用身份、包内版本、架构、系统要求和完整性；不维护每个上游版本的 TokenOne 兼容白名单，不逐版人工放行。TokenOne 配置时复用连接验证，用户遇到连接问题可重新连接。
+
+## Codex Windows x64 离线安装
+
+点击 Codex 的「安装」后，LaunchOne 会在后台将离线许可证保存到 Windows「下载」文件夹，并只在浏览器打开 MSIX 下载链接。将 MSIX 也保存到该文件夹。按 OpenAI 的 Windows 离线部署方式，在该目录打开管理员 PowerShell：
+
+```powershell
+Add-AppxProvisionedPackage -Online -PackagePath .\ChatGPT-x64.msix -LicensePath .\ChatGPT-License.xml -Regions all
+```
+
+安装后如未出现在开始菜单，注销并重新登录 Windows，再回到 LaunchOne 点「重新检测」。此入口不依赖 LaunchOne 安装包清单服务。
+
+## Claude Windows 手动安装
+
+点击 Claude 的「安装」后，LaunchOne 按本机架构在浏览器打开自有下载域名上的官方 MSIX：
+
+- x64：`https://downloads.agentone.work/claude/windows/x64/Claude.msix`
+- ARM64：`https://downloads.agentone.work/claude/windows/arm64/Claude.msix`
+
+运行下载的官方安装包，按 Windows 的提示完成安装，再回到 LaunchOne 点「重新检测」，登录 IDONE 后即可继续连接 TokenOne。打开下载入口不代表安装成功，LaunchOne 不会提前配置应用。此入口不需要 Codex 的离线许可证；Windows 若提示缺少依赖，需按系统提示处理。这条手动路径没有完成离线依赖验收，不能宣称完整离线安装。macOS 继续使用镜像校验和安装流程。
+
+### 准备静态安装包和 Caddy
+
+在能够访问 Claude 官方下载服务的服务器上执行以下命令，目录需对执行用户可写：
+
+```bash
+node scripts/mirror-claude-windows.mjs /var/lib/launchone/manual-downloads x64
+node scripts/mirror-claude-windows.mjs /var/lib/launchone/manual-downloads arm64
+```
+
+脚本复用官方 MSIX 下载适配器，只允许固定的官方 HTTPS 主机及重定向，检查大小、完整传输、ZIP 包头并输出 SHA256；下载成功后才原子替换 `claude/windows/<架构>/Claude.msix`，失败时保留已有安装包。它不会启用自动安装镜像或声称完成原生签名与依赖验收。由用户在 Windows 中打开安装包，系统负责安装时的包签名与信任检查。
+
+将 `deploy/Caddyfile.downloads.example` 中的 `@claudeWindows` 和对应 `handle` 合并到已有 `downloads.agentone.work` 站点，保留 Codex 原有配置。静态根目录为 `/var/lib/launchone/manual-downloads`；Caddy 用户需有目录遍历和文件读取权限。模板只暴露两个明确的 MSIX 路径，不代理到海外，也不会暴露临时文件。验证配置后再重载 Caddy，并检查两个文件的 GET、HEAD 和 Range 请求。
+
+可以在服务器现有调度中定期执行上述同步命令。用户下载只访问自有域名，不需要为了获取这份 MSIX 访问 Claude 下载站；服务器本身仍需能够访问官方下载服务，安装依赖和应用其他在线功能的网络要求另行判断。客户端链接已经固定为自有域名，仅修改 Caddy 而不放置安装包会返回 404。
 
 ## 一次性部署
 

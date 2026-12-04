@@ -20,7 +20,7 @@ mod vendor;
 mod desktop {
     use crate::error::{message, Result};
     use crate::models::{Account, DefaultFailure, Progress, Snapshot};
-    use crate::service::Runtime;
+    use crate::service::{InstallOutcome, Runtime};
     use crate::settings::Settings;
     use serde::Serialize;
     use std::sync::Arc;
@@ -224,14 +224,14 @@ mod desktop {
         app: tauri::AppHandle,
         runtime: State<'_, Arc<Runtime>>,
         app_id: String,
-    ) -> Result<bool> {
+    ) -> Result<InstallOutcome> {
         runtime
             .install(
                 &app_id,
                 |url| {
                     app.opener()
                         .open_url(url, None::<&str>)
-                        .map_err(|_| message("无法打开官方下载页面"))
+                        .map_err(|_| message("无法打开安装包下载链接"))
                 },
                 |p| {
                     let _ = app.emit("setup-progress", p);

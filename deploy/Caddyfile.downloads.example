@@ -1,5 +1,12 @@
 # Replace the host and upstream before importing. Both proxies preserve paths.
 downloads.example.com {
+	@claudeWindows path /claude/windows/x64/Claude.msix /claude/windows/arm64/Claude.msix
+	handle @claudeWindows {
+		root * /var/lib/launchone/manual-downloads
+		header Content-Type application/octet-stream
+		header Cache-Control "public, max-age=300"
+		file_server
+	}
 	@packages path /downloads/files/* /updates/files/*
 	handle @packages {
 		reverse_proxy 127.0.0.1:55400 {
