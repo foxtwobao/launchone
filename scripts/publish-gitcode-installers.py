@@ -1,10 +1,11 @@
-"""Mirror official macOS installers to GitCode and update the download feed."""
+"""Publish official desktop installers to GitCode on manual workflow dispatch."""
 
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.error import URLError
 
@@ -14,6 +15,37 @@ from gitcode_release import REPOSITORY, ReleaseError, checkout_feed, publish_ass
 ROOT = Path(__file__).resolve().parents[1]
 FEED_REF = "refs/heads/installers-production"
 FEED_NAME = "installers.json"
+
+def publish_windows(directory, checkout, env, repository, token, candidates, previous):
+    downloads = dict(previous)
+    failed = list(candidates["failed"])
+    for candidate in candidates["packages"]:
+        app, arch, sha256 = (candidate[key] for key in ("app", "arch", "sha256"))
+        license = candidate.get("license")
+        tag = f"mirror-{app}-windows-{arch}-{sha256}"
+        if license:
+            tag += f"-{license['sha256']}"
+        key = f"{app}-windows-{arch}"
+        artifacts = [(directory / item["name"], item["size"], item["sha256"])
+                     for item in [candidate] + ([license] if license else [])]
+        try:
+            if app == "codex":
+                if not license or ET.parse(directory / license["name"]).getroot().tag.split("}")[-1] != "License":
+                    raise ReleaseError("Codex requires a valid offline license.")
+            base = publish_assets(
+                checkout, env, repository, token, tag, f"{app} official Windows {arch} download",
+                artifacts, download_hosts={"gitcode.com", "file-cdn.gitcode.com"}, prerelease=True,
+            )
+            def file_record(item):
+                return {"url": f"{base}/{item['name']}", "size": item["size"], "sha256": item["sha256"]}
+            downloads[key] = {
+                "app": app, "platform": "windows", "arch": arch, "package": file_record(candidate),
+                **({"license": file_record(license)} if license else {}),
+            }
+        except (ReleaseError, OSError, URLError, ET.ParseError, subprocess.SubprocessError) as error:
+            print(f"{key}: GitCode publication failed ({type(error).__name__}).", file=sys.stderr)
+            failed.append(key)
+    return downloads, failed
 
 
 def synchronize(repository, token):
@@ -60,8 +92,11 @@ def synchronize(repository, token):
                     "sourceUrl": candidate["sourceUrl"], "etag": candidate.get("etag"),
                     "lastModified": candidate.get("lastModified"),
                 }
-        if packages != previous["packages"]:
-            feed.write_text(json.dumps({"packages": packages}, indent=2, sort_keys=True) + "\n")
+        windows, windows_failed = publish_windows(
+            directory, checkout, env, repository, token, candidates["windows"], previous.get("windowsDownloads", {}))
+        failed.extend(windows_failed)
+        if packages != previous["packages"] or windows != previous.get("windowsDownloads", {}):
+            feed.write_text(json.dumps({"packages": packages, "windowsDownloads": windows}, indent=2, sort_keys=True) + "\n")
             push_feed(checkout, env, repository, FEED_REF, FEED_NAME, "Refresh official installer mirror")
         if failed:
             raise ReleaseError(f"Could not refresh {', '.join(failed)}. Existing entries were kept.")

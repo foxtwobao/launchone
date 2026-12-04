@@ -28,7 +28,7 @@ LaunchOne 客户端
   └─ 原应用配置好后直接请求 TokenOne 模型
 
 手动打包 LaunchOne → 校验并发布到 GitCode Release → 切换更新清单
-GitHub Actions 每 6 小时同步 Codex / Claude 官方 macOS 安装包 → 校验 GitCode 下载 → 切换安装清单
+手动执行 GitHub Actions 同步 Codex / Claude 官方 macOS、Windows 安装包及 Codex 离线许可证 → 校验 GitCode 下载 → 切换安装清单
 main 更新服务代码 → 自动发布 DockerHub 镜像 → Komodo 部署
 ```
 

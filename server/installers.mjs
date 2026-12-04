@@ -23,11 +23,24 @@ const gitCodeInstallerSchema = z.object({
   format: z.literal("dmg"), size: z.number().int().positive().max(4 * 1024 ** 3),
   sha256: z.string().regex(/^[a-f0-9]{64}$/), url: z.string(),
 });
+const downloadFileSchema = z.object({
+  url: z.string(), size: z.number().int().positive().max(4 * 1024 ** 3),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+});
+const windowsDownloadSchema = z.object({
+  app: z.enum(apps), platform: z.literal("windows"), arch: z.enum(architectures),
+  package: downloadFileSchema, license: downloadFileSchema.optional(),
+}).refine(entry => entry.app === "codex"
+  ? entry.arch === "x86_64" && !!entry.license && entry.license.size <= 1024 ** 2
+  : !entry.license);
 
 export function createGitCodeInstallerFeed(repository, request) {
   const url = `https://api.gitcode.com/api/v5/repos/${repository}/raw/installers.json?ref=installers-production`;
   return createGitCodeFeed(url, request, body => {
-    const { packages } = z.object({ packages: z.record(z.string(), gitCodeInstallerSchema) }).parse(JSON.parse(body));
+    const { packages, windowsDownloads: rawWindows } = z.object({
+      packages: z.record(z.string(), gitCodeInstallerSchema),
+      windowsDownloads: z.unknown().optional(),
+    }).parse(JSON.parse(body));
     for (const [key, entry] of Object.entries(packages)) {
       const { app, platform, arch, sha256, url } = entry;
       const base = `https://gitcode.com/${repository}/releases/download/mirror-${app}-${sha256}/`;
@@ -36,7 +49,23 @@ export function createGitCodeInstallerFeed(repository, request) {
         throw new Error("GitCode installer does not match its immutable release URL");
       }
     }
-    return packages;
+    const windowsDownloads = {};
+    const entries = rawWindows && typeof rawWindows === "object" && !Array.isArray(rawWindows) ? rawWindows : {};
+    for (const [key, raw] of Object.entries(entries)) {
+      const parsed = windowsDownloadSchema.safeParse(raw);
+      if (!parsed.success) continue;
+      const entry = parsed.data;
+      const { app, arch, package: file, license } = entry;
+      const tag = `mirror-${app}-windows-${arch}-${file.sha256}${license ? `-${license.sha256}` : ""}`;
+      const base = `https://gitcode.com/${repository}/releases/download/${tag}/`;
+      const filename = app === "codex" ? "ChatGPT-x64.msix" : `Claude-${arch}.msix`;
+      if (key !== `${app}-windows-${arch}` || file.url !== `${base}${filename}`
+        || (license && license.url !== `${base}ChatGPT-License.xml`)) {
+        continue;
+      }
+      windowsDownloads[key] = entry;
+    }
+    return { packages, windowsDownloads };
   });
 }
 
@@ -67,6 +96,19 @@ export async function regularFile(root, file) {
   return resolved;
 }
 export function registerInstallers(app, config, gitCodeFeed) {
+  app.get("/v1/installer-downloads/:app/:platform/:arch", async (req, res) => {
+    const { app, platform, arch } = req.params;
+    if (!apps.includes(app) || platform !== "windows" || !architectures.includes(arch)
+      || (app === "codex" && arch !== "x86_64")) {
+      return res.status(404).json({ error: "INSTALLER_UNSUPPORTED", retryable: false });
+    }
+    try {
+      const feed = await gitCodeFeed?.get();
+      const entry = feed?.windowsDownloads[`${app}-windows-${arch}`];
+      if (entry) return res.set("Cache-Control", "public, max-age=60").json(entry);
+    } catch {}
+    res.status(503).json({ error: "INSTALLER_UNAVAILABLE", retryable: true });
+  });
   app.get("/v1/installers/:app/:platform/:arch", async (req, res, next) => {
     try {
       const p = req.params;
@@ -74,8 +116,8 @@ export function registerInstallers(app, config, gitCodeFeed) {
         throw new InstallerError(404, "INSTALLER_UNSUPPORTED");
       }
       if (gitCodeFeed && req.query.schema === "2" && p.platform === "macos") {
-        const packages = await gitCodeFeed.get().catch(() => undefined);
-        const installer = packages?.[`${p.app}-${p.platform}-${p.arch}`];
+        const feed = await gitCodeFeed.get().catch(() => undefined);
+        const installer = feed?.packages[`${p.app}-${p.platform}-${p.arch}`];
         if (installer) {
           return res.set("Cache-Control", "public, max-age=60").json({
             ...installer, supportedArchs: [installer.arch], gitCode: true,
