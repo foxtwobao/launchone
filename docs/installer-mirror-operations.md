@@ -32,11 +32,15 @@ GitHub Actions 仅保留手动执行，不再定时检查官网。
 | --- | --- |
 | Codex macOS | Apple Silicon / Intel DMG |
 | Claude macOS | 通用 DMG |
-| Codex Windows x64 | `ChatGPT-x64.msix` 与 `ChatGPT-License.xml` |
+| Codex Windows x64 | `Codex-x86_64.msix` 与 `Codex-License.xml` |
 | Claude Windows x64 | `Claude-x86_64.msix` |
 | Claude Windows ARM64 | `Claude-aarch64.msix` |
 
-Windows 文件名按架构区分，内容仍是官方原始 MSIX。Codex 包和许可证绑定在同一
+Windows 文件名按架构区分，内容仍是官方原始 MSIX。
+Release 标签采用 `SHA256(安装包哈希 + ":" + 许可证哈希)`，避免拼接两个完整哈希。
+镜像改名不改变官网下载地址或文件内容。切换新清单前需要部署新版服务并更新 Windows 客户端；
+新版校验兼容旧标签和旧文件名，旧客户端不支持新地址。
+Codex 包和许可证绑定在同一
 不可变 Release；任何一个变化都会产生新地址。发布任务检查完整传输、文件格式、
 许可证 XML，上传后匿名下载核对大小及 SHA-256，成功才更新
 `installers-production` 分支的 `installers.json`。某项失败时保留该项旧清单，
@@ -59,11 +63,11 @@ GET /v1/installer-downloads/claude-desktop/windows/aarch64
 503，用户可稍后重试；不支持的应用、平台和架构返回 404。
 
 Claude 在浏览器打开对应架构 MSIX，由用户安装后点「重新检测」。
-Codex 先从 GitCode 下载许可证并验证清单大小与 SHA-256，再保存到用户“下载”目录，
+Codex 先从 GitCode 下载许可证并验证清单大小与 SHA-256，再以 `ChatGPT-License.xml` 保存到用户“下载”目录，
 然后打开 MSIX 下载。请将 MSIX 也保存到该目录。按离线部署方式在管理员 PowerShell 执行：
 
 ```powershell
-Add-AppxProvisionedPackage -Online -PackagePath .\ChatGPT-x64.msix -LicensePath .\ChatGPT-License.xml -Regions all
+Add-AppxProvisionedPackage -Online -PackagePath .\Codex-x86_64.msix -LicensePath .\ChatGPT-License.xml -Regions all
 ```
 
 如未出现在开始菜单，注销并重新登录 Windows，再回 LaunchOne 重新检测。

@@ -1,6 +1,7 @@
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { z } from "zod";
+import { createHash } from "node:crypto";
 import { createGitCodeFeed } from "./gitcode-updates.mjs";
 
 export const apps = ["codex", "claude-desktop"];
@@ -57,10 +58,17 @@ export function createGitCodeInstallerFeed(repository, request) {
       const entry = parsed.data;
       const { app, arch, package: file, license } = entry;
       const tag = `mirror-${app}-windows-${arch}-${file.sha256}${license ? `-${license.sha256}` : ""}`;
-      const base = `https://gitcode.com/${repository}/releases/download/${tag}/`;
-      const filename = app === "codex" ? "ChatGPT-x64.msix" : `Claude-${arch}.msix`;
-      if (key !== `${app}-windows-${arch}` || file.url !== `${base}${filename}`
-        || (license && license.url !== `${base}ChatGPT-License.xml`)) {
+      const tags = [tag];
+      if (license) {
+        const digest = createHash("sha256").update(`${file.sha256}:${license.sha256}`, "ascii").digest("hex");
+        tags.push(`mirror-${app}-windows-${arch}-${digest}`);
+      }
+      const names = app === "codex" ? [["Codex-x86_64.msix", "Codex-License.xml"], ["ChatGPT-x64.msix", "ChatGPT-License.xml"]] : [[`Claude-${arch}.msix`]];
+      const matches = tags.some(tag => {
+        const base = `https://gitcode.com/${repository}/releases/download/${tag}/`;
+        return names.some(([filename, licenseName]) => file.url === `${base}${filename}` && (!license || license.url === `${base}${licenseName}`));
+      });
+      if (key !== `${app}-windows-${arch}` || !matches) {
         continue;
       }
       windowsDownloads[key] = entry;

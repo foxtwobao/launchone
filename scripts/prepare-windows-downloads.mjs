@@ -10,7 +10,7 @@ export async function prepareWindowsDownloads(directory, download = downloadOffi
   const license = { ...codex, format: "xml", maxSize: 1024 ** 2,
     sourceUrl: "https://persistent.oaistatic.com/codex-app-prod/ChatGPT-License.xml" };
   const jobs = [
-    { ...codex, name: "ChatGPT-x64.msix", license },
+    { ...codex, name: "Codex-x86_64.msix", license },
     ...["x86_64", "aarch64"].map(arch => ({
       ...getAdapter("claude-desktop", "windows", arch), name: `Claude-${arch}.msix`,
     })),
@@ -40,7 +40,7 @@ export async function prepareWindowsDownloads(directory, download = downloadOffi
     try {
       const artifact = await prepare(job, job.name);
       packages.push({ app: job.app, arch: job.arch, ...artifact,
-        ...(job.license ? { license: await prepare(job.license, "ChatGPT-License.xml") } : {}) });
+        ...(job.license ? { license: await prepare(job.license, "Codex-License.xml") } : {}) });
     } catch {
       failed.push(`${job.app}-windows-${job.arch}`);
     }

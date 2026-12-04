@@ -112,21 +112,29 @@ test("GitCode manifests are opt-in for compatible clients and retain the local m
 
 test("Windows manual downloads select GitCode assets and require the paired Codex license", async t => {
   const sha256 = "a".repeat(64);
-  const base = `https://gitcode.com/example/releases/releases/download/mirror-codex-windows-x86_64-${sha256}-${sha256}`;
+  const base = `https://gitcode.com/example/releases/releases/download/mirror-codex-windows-x86_64-3bef8b777d4b0dc782fbba98c00b622da35e098642e8e103b94e395679b5499a`;
   const entry = { app: "codex", platform: "windows", arch: "x86_64",
-    package: { url: `${base}/ChatGPT-x64.msix`, size: 100, sha256 },
-    license: { url: `${base}/ChatGPT-License.xml`, size: 25, sha256 } };
+    package: { url: `${base}/Codex-x86_64.msix`, size: 100, sha256 },
+    license: { url: `${base}/Codex-License.xml`, size: 25, sha256 } };
   const f = await fixture(t, { gitCodeInstallerRepository: "example/releases" }, async () =>
     Response.json({ packages: {}, windowsDownloads: { "codex-windows-x86_64": entry } }));
   const response = await fetch(`${f.origin}/v1/installer-downloads/codex/windows/x86_64`);
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), entry);
+  const legacyBase = base.replace("3bef8b777d4b0dc782fbba98c00b622da35e098642e8e103b94e395679b5499a", `${sha256}-${sha256}`);
+  const legacy = { ...entry, package: { ...entry.package, url: `${legacyBase}/ChatGPT-x64.msix` },
+    license: { ...entry.license, url: `${legacyBase}/ChatGPT-License.xml` } };
+  const old = await fixture(t, { gitCodeInstallerRepository: "example/releases" }, async () =>
+    Response.json({ packages: {}, windowsDownloads: { "codex-windows-x86_64": legacy } }));
+  assert.deepEqual(await (await fetch(`${old.origin}/v1/installer-downloads/codex/windows/x86_64`)).json(), legacy);
   assert.equal((await fetch(`${f.origin}/v1/installer-downloads/codex/windows/aarch64`)).status, 404);
   assert.equal((await fetch(`${f.origin}/v1/installer-downloads/codex/macos/x86_64`)).status, 404);
   const missing = await fixture(t);
   assert.equal((await fetch(`${missing.origin}/v1/installer-downloads/codex/windows/x86_64`)).status, 503);
   for (const invalid of [
     { ...entry, license: undefined },
+    { ...entry, license: { ...entry.license, sha256: "b".repeat(64) } },
+    { ...entry, package: { ...entry.package, sha256: "b".repeat(64) } },
     { ...entry, license: { ...entry.license, url: "https://evil.test/license.xml" } },
     { ...entry, package: { ...entry.package, url: `${base}/Claude.msix` } },
   ]) {

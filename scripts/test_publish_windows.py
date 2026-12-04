@@ -1,5 +1,6 @@
 import importlib.util
 import io
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,6 +50,9 @@ class WindowsPublicationTests(unittest.TestCase):
                     root, root, {}, "example/releases", "test-only", {"packages": [candidate], "failed": []}, {})
                 self.assertEqual(failed, [])
                 self.assertEqual(len(publish.call_args.args[6]), 2)
+                expected = hashlib.sha256(('a' * 64 + ':' + 'b' * 64).encode()).hexdigest()
+                self.assertEqual(publish.call_args.args[4], f"mirror-codex-windows-x86_64-{expected}")
+                self.assertLess(len(publish.call_args.args[4]), 100)
                 self.assertTrue(result["codex-windows-x86_64"]["license"]["url"].endswith("ChatGPT-License.xml"))
             (root / "ChatGPT-License.xml").write_text("<License>broken")
             with patch.object(publisher, "publish_assets") as publish:

@@ -21,7 +21,10 @@ test("prepares all Windows packages and pairs the Codex license before publicati
   assert.deepEqual(result.packages.map(p => [p.app, p.arch]), [
     ["codex", "x86_64"], ["claude-desktop", "x86_64"], ["claude-desktop", "aarch64"],
   ]);
-  assert.equal(result.packages[0].license.name, "ChatGPT-License.xml");
+  assert.equal(result.packages[0].name, "Codex-x86_64.msix");
+  assert.equal(result.packages[0].license.name, "Codex-License.xml");
+  assert.ok(calls[0].url.endsWith("/ChatGPT-x64.msix"));
+  assert.ok(calls[1].url.endsWith("/ChatGPT-License.xml"));
   assert.equal(new Set(result.packages.map(p => p.name)).size, 3);
   const failed = await prepareWindowsDownloads(directory, async (adapter, url, file) => {
     if (adapter.format === "xml") throw new Error("unavailable");

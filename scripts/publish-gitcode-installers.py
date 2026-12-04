@@ -1,6 +1,7 @@
 """Publish official desktop installers to GitCode on manual workflow dispatch."""
 
 import json
+import hashlib
 import os
 import subprocess
 import sys
@@ -24,7 +25,9 @@ def publish_windows(directory, checkout, env, repository, token, candidates, pre
         license = candidate.get("license")
         tag = f"mirror-{app}-windows-{arch}-{sha256}"
         if license:
-            tag += f"-{license['sha256']}"
+            # Bind both artifacts without putting two full hashes in the release tag.
+            digest = hashlib.sha256(f"{sha256}:{license['sha256']}".encode("ascii")).hexdigest()
+            tag = f"mirror-{app}-windows-{arch}-{digest}"
         key = f"{app}-windows-{arch}"
         artifacts = [(directory / item["name"], item["size"], item["sha256"])
                      for item in [candidate] + ([license] if license else [])]
