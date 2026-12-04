@@ -109,3 +109,64 @@ test("GitCode manifests are opt-in for compatible clients and retain the local m
   assert.equal(fallback.sha256, invalid.manifest.sha256);
   assert.equal(fallback.gitCode, undefined);
 });
+
+test("Windows manual downloads select GitCode assets and require the paired Codex license", async t => {
+  const sha256 = "a".repeat(64);
+  const base = `https://gitcode.com/example/releases/releases/download/mirror-codex-windows-x86_64-${sha256}-${sha256}`;
+  const entry = { app: "codex", platform: "windows", arch: "x86_64",
+    package: { url: `${base}/ChatGPT-x64.msix`, size: 100, sha256 },
+    license: { url: `${base}/ChatGPT-License.xml`, size: 25, sha256 } };
+  const f = await fixture(t, { gitCodeInstallerRepository: "example/releases" }, async () =>
+    Response.json({ packages: {}, windowsDownloads: { "codex-windows-x86_64": entry } }));
+  const response = await fetch(`${f.origin}/v1/installer-downloads/codex/windows/x86_64`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), entry);
+  assert.equal((await fetch(`${f.origin}/v1/installer-downloads/codex/windows/aarch64`)).status, 404);
+  assert.equal((await fetch(`${f.origin}/v1/installer-downloads/codex/macos/x86_64`)).status, 404);
+  const missing = await fixture(t);
+  assert.equal((await fetch(`${missing.origin}/v1/installer-downloads/codex/windows/x86_64`)).status, 503);
+  for (const invalid of [
+    { ...entry, license: undefined },
+    { ...entry, license: { ...entry.license, url: "https://evil.test/license.xml" } },
+    { ...entry, package: { ...entry.package, url: `${base}/Claude.msix` } },
+  ]) {
+    const f = await fixture(t, { gitCodeInstallerRepository: "example/releases" }, async () =>
+      Response.json({ packages: {}, windowsDownloads: { "codex-windows-x86_64": invalid } }));
+    assert.equal((await fetch(`${f.origin}/v1/installer-downloads/codex/windows/x86_64`)).status, 503);
+  }
+});
+
+test("Claude Windows GitCode downloads keep x64 and ARM64 packages distinct", async t => {
+  const windowsDownloads = Object.fromEntries(["x86_64", "aarch64"].map(arch => {
+    const sha256 = (arch === "x86_64" ? "a" : "b").repeat(64);
+    return [`claude-desktop-windows-${arch}`, { app: "claude-desktop", platform: "windows", arch,
+      package: { url: `https://gitcode.com/example/releases/releases/download/mirror-claude-desktop-windows-${arch}-${sha256}/Claude-${arch}.msix`,
+        size: 100, sha256 } }];
+  }));
+  const f = await fixture(t, { gitCodeInstallerRepository: "example/releases" }, async () =>
+    Response.json({ packages: {}, windowsDownloads }));
+  for (const arch of ["x86_64", "aarch64"]) {
+    const response = await fetch(`${f.origin}/v1/installer-downloads/claude-desktop/windows/${arch}`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), windowsDownloads[`claude-desktop-windows-${arch}`]);
+  }
+});
+
+test("a malformed Windows entry cannot disable existing macOS installs or another Windows architecture", async t => {
+  const hash = "a".repeat(64);
+  const mac = { app: "claude-desktop", platform: "macos", arch: "aarch64", format: "dmg",
+    size: 16, sha256: hash,
+    url: `https://gitcode.com/example/releases/releases/download/mirror-claude-desktop-${hash}/claude-desktop-aarch64.dmg` };
+  const windows = { app: "claude-desktop", platform: "windows", arch: "aarch64",
+    package: { size: 100, sha256: hash,
+      url: `https://gitcode.com/example/releases/releases/download/mirror-claude-desktop-windows-aarch64-${hash}/Claude-aarch64.msix` } };
+  const f = await fixture(t, { gitCodeInstallerRepository: "example/releases" }, async () => Response.json({
+    packages: { "claude-desktop-macos-aarch64": mac },
+    windowsDownloads: { "codex-windows-x86_64": { invalid: true }, "claude-desktop-windows-aarch64": windows },
+  }));
+  const response = await fetch(`${f.origin}/v1/installers/claude-desktop/macos/aarch64?schema=2`);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).gitCode, true);
+  assert.equal((await fetch(`${f.origin}/v1/installer-downloads/claude-desktop/windows/aarch64`)).status, 200);
+  assert.equal((await fetch(`${f.origin}/v1/installer-downloads/codex/windows/x86_64`)).status, 503);
+});

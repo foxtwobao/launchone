@@ -15,6 +15,7 @@ pub mod process;
 pub mod service;
 pub mod settings;
 mod vendor;
+mod windows_downloads;
 
 #[cfg(feature = "desktop")]
 mod desktop {

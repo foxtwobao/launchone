@@ -19,42 +19,38 @@ pub enum InstallOutcome {
     ClaudeWindowsDownload,
 }
 
-fn codex_windows_downloads(app: &str, platform: &str, arch: &str) -> Option<[&'static str; 2]> {
-    (app == "codex" && platform == "windows" && arch == "x86_64").then_some([
-        "https://downloads.agentone.work/codex/windows/x64/ChatGPT-x64.msix",
-        "https://downloads.agentone.work/codex/windows/x64/ChatGPT-License.xml",
-    ])
-}
-
-fn claude_windows_download(app: &str, platform: &str, arch: &str) -> Option<&'static str> {
-    if app != "claude-desktop" || platform != "windows" {
+fn windows_manual_outcome(app: &str, platform: &str, arch: &str) -> Option<InstallOutcome> {
+    if platform != "windows" {
         return None;
     }
-    match arch {
-        "x86_64" => Some("https://downloads.agentone.work/claude/windows/x64/Claude.msix"),
-        "aarch64" => Some("https://downloads.agentone.work/claude/windows/arm64/Claude.msix"),
+    match (app, arch) {
+        ("codex", "x86_64") => Some(InstallOutcome::CodexWindowsDownload),
+        ("claude-desktop", "x86_64" | "aarch64") => Some(InstallOutcome::ClaudeWindowsDownload),
         _ => None,
     }
 }
 
 #[cfg(test)]
 mod download_route_tests {
-    use super::{claude_windows_download, codex_windows_downloads, InstallOutcome};
+    use super::{windows_manual_outcome, InstallOutcome};
 
     #[test]
-    fn windows_claude_downloads_the_official_package_from_the_dedicated_mirror() {
-        assert_eq!(
-            claude_windows_download("claude-desktop", "windows", "x86_64"),
-            Some("https://downloads.agentone.work/claude/windows/x64/Claude.msix")
-        );
-        assert_eq!(
-            claude_windows_download("claude-desktop", "windows", "aarch64"),
-            Some("https://downloads.agentone.work/claude/windows/arm64/Claude.msix")
-        );
-        assert!(claude_windows_download("claude-desktop", "macos", "x86_64").is_none());
-        assert!(claude_windows_download("codex", "windows", "x86_64").is_none());
-        assert!(claude_windows_download("claude-code", "windows", "x86_64").is_none());
-        assert!(claude_windows_download("claude-desktop", "windows", "x86").is_none());
+    fn windows_manual_downloads_preserve_the_architecture_and_macos_boundary() {
+        for arch in ["x86_64", "aarch64"] {
+            assert!(matches!(
+                windows_manual_outcome("claude-desktop", "windows", arch),
+                Some(InstallOutcome::ClaudeWindowsDownload)
+            ));
+        }
+        assert!(matches!(
+            windows_manual_outcome("codex", "windows", "x86_64"),
+            Some(InstallOutcome::CodexWindowsDownload)
+        ));
+        assert!(windows_manual_outcome("codex", "windows", "aarch64").is_none());
+        assert!(windows_manual_outcome("codex", "macos", "x86_64").is_none());
+        assert!(windows_manual_outcome("claude-desktop", "macos", "aarch64").is_none());
+        assert!(windows_manual_outcome("claude-code", "windows", "x86_64").is_none());
+        assert!(windows_manual_outcome("claude-desktop", "windows", "x86").is_none());
     }
 
     #[test]
@@ -63,20 +59,6 @@ mod download_route_tests {
             serde_json::to_value(InstallOutcome::ClaudeWindowsDownload).unwrap(),
             "claude_windows_download"
         );
-    }
-
-    #[test]
-    fn only_windows_x64_codex_uses_the_dedicated_mirror() {
-        assert_eq!(
-            codex_windows_downloads("codex", "windows", "x86_64"),
-            Some([
-                "https://downloads.agentone.work/codex/windows/x64/ChatGPT-x64.msix",
-                "https://downloads.agentone.work/codex/windows/x64/ChatGPT-License.xml",
-            ])
-        );
-        assert!(codex_windows_downloads("codex", "windows", "aarch64").is_none());
-        assert!(codex_windows_downloads("codex", "macos", "x86_64").is_none());
-        assert!(codex_windows_downloads("claude-desktop", "windows", "x86_64").is_none());
     }
 }
 
@@ -290,17 +272,15 @@ impl Runtime {
         };
         progress("detecting", "正在选择适合当前系统和芯片的安装包".into());
         let target = crate::installers::native_target().await?;
-        if let Some(url) = claude_windows_download(app, &target.platform, &target.arch) {
-            open_browser(url)?;
-            return Ok(InstallOutcome::ClaudeWindowsDownload);
-        }
-        if let Some(urls) = codex_windows_downloads(app, &target.platform, &target.arch) {
+        if let Some(outcome) = windows_manual_outcome(app, &target.platform, &target.arch) {
+            let download =
+                crate::windows_downloads::manifest(&self.settings, app, &target.arch).await?;
             let license_path = dirs::download_dir()
                 .unwrap_or_else(|| self.context.home.join("Downloads"))
                 .join("ChatGPT-License.xml");
-            crate::installers::download_auxiliary_file(urls[1], &license_path).await?;
-            open_browser(urls[0])?;
-            return Ok(InstallOutcome::CodexWindowsDownload);
+            download.save_license(&license_path).await?;
+            open_browser(&download.package.url)?;
+            return Ok(outcome);
         }
         let downloaded = crate::installers::download(
             &self.settings,

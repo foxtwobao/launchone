@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { allAdapters } from "./installer-sources.mjs";
 import { downloadOfficial } from "./installer-download.mjs";
+import { prepareWindowsDownloads } from "./prepare-windows-downloads.mjs";
 
 export async function prepareInstallers(directory, previous, download = downloadOfficial) {
   const sources = new Map();
@@ -47,5 +48,7 @@ export async function prepareInstallers(directory, previous, download = download
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [directory, feed] = process.argv.slice(2);
   const previous = JSON.parse(await readFile(feed, "utf8")).packages;
-  await writeFile(join(directory, "candidates.json"), JSON.stringify(await prepareInstallers(directory, previous)));
+  const result = await prepareInstallers(directory, previous);
+  const windows = await prepareWindowsDownloads(directory);
+  await writeFile(join(directory, "candidates.json"), JSON.stringify({ ...result, windows }));
 }
