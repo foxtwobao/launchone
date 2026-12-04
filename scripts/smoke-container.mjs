@@ -79,11 +79,15 @@ try {
 
   const files = JSON.parse(docker([
     "exec", name, "node", "--input-type=module", "-e",
-    "import fs from 'node:fs'; console.log(JSON.stringify({uid:process.getuid(),app:fs.readdirSync('/app').sort(),server:fs.readdirSync('/app/server').sort()}))",
+    "import fs from 'node:fs'; console.log(JSON.stringify({uid:process.getuid(),app:fs.readdirSync('/app').sort(),server:fs.readdirSync('/app/server').sort(),scripts:fs.readdirSync('/app/scripts').sort()}))",
   ]));
   assert.notEqual(files.uid, 0, "Service must run as a non-root user");
-  assert.deepEqual(files.app, ["node_modules", "package-lock.json", "package.json", "server"]);
-  assert.deepEqual(files.server, ["app.mjs", "installers.mjs", "main.mjs"]);
+  assert.deepEqual(files.app, ["node_modules", "package-lock.json", "package.json", "scripts", "server"]);
+  assert.deepEqual(files.server, ["app.mjs", "installer-cache-worker.mjs", "installers.mjs", "main.mjs"]);
+  assert.deepEqual(files.scripts, ["cache-installers.mjs", "installer-download.mjs", "installer-sources.mjs"]);
+  docker(["exec", name, "flock", "--version"]);
+  docker(["exec", name, "node", "--input-type=module", "-e",
+    "const {dailySlot}=await import('./server/installer-cache-worker.mjs'); if(new Date(dailySlot(Date.parse('2026-12-04T17:00:00Z'))).toISOString()!=='2026-12-04T17:00:00.000Z') process.exit(1);"]);
 
   let status;
   while (Date.now() < deadline) {

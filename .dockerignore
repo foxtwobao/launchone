@@ -8,3 +8,8 @@
 !server/app.mjs
 !server/installers.mjs
 !server/main.mjs
+!server/installer-cache-worker.mjs
+!scripts/
+!scripts/cache-installers.mjs
+!scripts/installer-download.mjs
+!scripts/installer-sources.mjs

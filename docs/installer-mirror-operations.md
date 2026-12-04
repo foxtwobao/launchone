@@ -30,22 +30,90 @@ Add-AppxProvisionedPackage -Online -PackagePath .\ChatGPT-x64.msix -LicensePath 
 
 运行下载的官方安装包，按 Windows 的提示完成安装，再回到 LaunchOne 点「重新检测」，登录 IDONE 后即可继续连接 TokenOne。打开下载入口不代表安装成功，LaunchOne 不会提前配置应用。此入口不需要 Codex 的离线许可证；Windows 若提示缺少依赖，需按系统提示处理。这条手动路径没有完成离线依赖验收，不能宣称完整离线安装。macOS 继续使用镜像校验和安装流程。
 
-### 准备静态安装包和 Caddy
+### 每天 01:00 自动缓存与 Caddy
 
-在能够访问 Claude 官方下载服务的服务器上执行以下命令，目录需对执行用户可写：
+手动下载缓存现已覆盖六个固定地址：Codex Windows x64 MSIX 和离线许可证、
+Codex Mac DMG、Claude Windows x64 / ARM64 MSIX、Claude Mac DMG。客户端和浏览器
+从自有域名读取缓存，Caddy 不再反向代理官网文件。下面的“原生校验镜像”
+是 macOS 自动安装所用的另一条流程；手动缓存不替代它，也不会开启禁用的
+Windows 自动安装适配器。Mac 客户端当前不会自动使用这些新增手动 DMG 地址。
+
+同步检查完整传输、大小、SHA256、MSIX ZIP 头、DMG 尾部标记和许可证 XML；
+没有在服务器运行安装包，也不声称完成原生发布者签名与离线依赖验收。
+手动安装时由目标操作系统检查信任。下载成功后原子替换文件，失败保留已有版本，
+并继续同步其他包。首次失败的对应地址返回 404，而不是临时回源。
+
+已有文件与状态哈希一致时使用 ETag / Last-Modified 条件请求，官网返回 304 就不
+下载文件正文；不支持这些响应头的官网可能仍需下载后比较哈希。不承诺每天“零回源
+流量”，也不会减少用户从下载服务器取文件的出口流量。每次更新最多额外占用一个
+候选包的空间；固定目录仅保留当前文件，没有历史版本备份。
+
+#### Docker 部署
+
+`deploy/compose.yml` 增加独立 `installer-cache` 服务，使用与登录服务相同的新镜像，
+不读取登录凭据，也不暴露端口。部署前在 Compose 文件所在目录准备持久化目录：
 
 ```bash
-node scripts/mirror-claude-windows.mjs /var/lib/launchone/manual-downloads x64
-node scripts/mirror-claude-windows.mjs /var/lib/launchone/manual-downloads arm64
+sudo install -d -m 0755 -o 1000 -g 1000 ./data/manual-downloads
+docker compose up -d installer-cache
+docker compose logs --tail=100 installer-cache
 ```
 
-脚本复用官方 MSIX 下载适配器，只允许固定的官方 HTTPS 主机及重定向，检查大小、完整传输、ZIP 包头并输出 SHA256；下载成功后才原子替换 `claude/windows/<架构>/Claude.msix`，失败时保留已有安装包。它不会启用自动安装镜像或声称完成原生签名与依赖验收。由用户在 Windows 中打开安装包，系统负责安装时的包签名与信任检查。
+首次启动立即执行，之后严格按北京时间每天 01:00 调度，与宿主机和容器时区无关。
+关机错过的当天任务会在下次启动补跑；任务起始状态持久化，同一天重启不会反复回源。
+失败后下一天再试，需要立即重试时执行：
 
-将 `deploy/Caddyfile.downloads.example` 中的 `@claudeWindows` 和对应 `handle` 合并到已有 `downloads.agentone.work` 站点，保留 Codex 原有配置。静态根目录为 `/var/lib/launchone/manual-downloads`；Caddy 用户需有目录遍历和文件读取权限。模板只暴露两个明确的 MSIX 路径，不代理到海外，也不会暴露临时文件。验证配置后再重载 Caddy，并检查两个文件的 GET、HEAD 和 Range 请求。
+```bash
+docker compose exec installer-cache node scripts/cache-installers.mjs /cache
+```
 
-可以在服务器现有调度中定期执行上述同步命令。用户下载只访问自有域名，不需要为了获取这份 MSIX 访问 Claude 下载站；服务器本身仍需能够访问官方下载服务，安装依赖和应用其他在线功能的网络要求另行判断。客户端链接已经固定为自有域名，仅修改 Caddy 而不放置安装包会返回 404。
+如果下载服务器需要出站代理，在 Compose 的 `.env` 设置
+`LAUNCHONE_CACHE_HTTPS_PROXY`（可选 `LAUNCHONE_CACHE_HTTP_PROXY`）。
+容器中的 `127.0.0.1` 指向容器自身，代理地址必须能从容器访问。
+缓存 worker 镜像使用 Node.js 24（环境代理要求 24.5+）。
 
-## 一次性部署
+把相同宿主机目录只读挂载到 Caddy 容器：
+
+```yaml
+volumes:
+  - /实际路径/data/manual-downloads:/var/lib/launchone/manual-downloads:ro
+```
+
+使用 `deploy/Caddyfile.downloads.example` 的 `@manualInstallers` 和对应 `handle`
+替换原来的 Codex / Claude 回源代理，保留已有 TLS 配置
+（如 `import agentone_cloudflare_tls`）。不要同时保留原来的相同路径代理规则。
+Caddy 只暴露六个文件；`.state`、锁和临时文件均不可访问。文件支持 GET、HEAD、
+Range，请检查新包下载、HEAD、断点续传以及未授权路径 404。
+
+#### 宿主机 systemd 部署（与 Docker worker 二选一）
+
+安装 Node.js 24.5+ 与 util-linux `flock`。将
+`deploy/download-cache.env.example` 放到 `/etc/launchone/download-cache.env`，
+准备 `/var/lib/launchone/manual-downloads`，赋予 `launchone` 用户写权限及 Caddy
+用户读权限。按实际代码和 Node 路径调整
+`deploy/launchone-download-cache.service`，安装同名 service / timer 后执行：
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl start launchone-download-cache.service
+sudo systemctl enable --now launchone-download-cache.timer
+sudo systemctl list-timers launchone-download-cache.timer
+journalctl -u launchone-download-cache.service
+```
+
+timer 显式使用 `Asia/Shanghai`，每天 01:00 运行，错过后补跑。手动 CLI
+与调度使用同一个内核文件锁，退出、崩溃或重启自动释放；不要使用内部的 `--locked`
+参数绕过它。原来的 `mirror-claude-windows.mjs` 仅保留旧单文件兼容入口，
+不要与新缓存任务同时写同一个目录。
+
+官网路径更新时可设置对应的 `LAUNCHONE_CACHE_<ID>_SOURCE_URL`，ID 为日志中的
+包名转大写并将连字符换为下划线，例如
+`LAUNCHONE_CACHE_CLAUDE_MACOS_SOURCE_URL`。只允许适配器已有的官方 HTTPS 主机。
+Docker 可在 worker 的 `environment` 显式添加这些可选覆盖。Claude 官网可能返回
+403 验证页，脚本会拒绝发布该页面；需要解决服务器出口或确认新的官方入口，
+不会绕过验证。日志只输出包名和 updated / unchanged / failed，不记录上游响应或密钥。
+
+## 原生校验镜像的一次性部署
 
 1. 将代码和 Node 依赖安装到服务机器；同步任务要求 Node.js 22.12+、`flock` 和 `unzip`。提供足够的磁盘空间保存各架构当前版、上一版、7 天保留期旧包和候选包。
 2. 建立安装包根目录，例如 `/var/lib/launchone/installers`。同步任务用户可写，HTTP 服务用户只读。使用同一 Unix 用户/组或配置读取权限；现有 HTTP 服务的只读文件系统保护可以保留。

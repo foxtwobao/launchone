@@ -7,10 +7,14 @@ ENV NODE_ENV=production \
     PORT=55400
 
 COPY package.json package-lock.json ./
+RUN apt-get update && apt-get install -y --no-install-recommends util-linux \
+    && rm -rf /var/lib/apt/lists/*
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
     && npm cache clean --force
 
 COPY server/app.mjs server/installers.mjs server/main.mjs ./server/
+COPY server/installer-cache-worker.mjs ./server/
+COPY scripts/cache-installers.mjs scripts/installer-download.mjs scripts/installer-sources.mjs ./scripts/
 
 USER node
 EXPOSE 55400
