@@ -43,22 +43,28 @@ impl WindowsDownload {
         let url = validate_service_url(&self.package.url)?;
         let parts: Vec<_> = url.path_segments().into_iter().flatten().collect();
         let mut tag = format!("mirror-{app}-windows-{arch}-{}", self.package.sha256);
+        let mut compact_tag = tag.clone();
         if let Some(license) = &self.license {
             if !license.valid(1024 * 1024) {
                 return Err(message("Codex 离线许可证清单无效"));
             }
             tag.push_str(&format!("-{}", license.sha256));
+            let digest = Sha256::digest(format!("{}:{}", self.package.sha256, license.sha256).as_bytes());
+            compact_tag = format!("mirror-{app}-windows-{arch}-{digest:x}");
         }
-        let name = if app == "codex" { "ChatGPT-x64.msix".into() } else { format!("Claude-{arch}.msix") };
+        let legacy = app == "codex" && parts.last() == Some(&"ChatGPT-x64.msix");
+        let name = if app == "codex" { if legacy { "ChatGPT-x64.msix" } else { "Codex-x86_64.msix" }.into() } else { format!("Claude-{arch}.msix") };
         if url.host_str() != Some("gitcode.com") || url.port().is_some()
             || parts.len() != 6 || parts[..2].iter().any(|s| s.is_empty() || *s == "." || *s == "..")
-            || parts[2..] != ["releases", "download", &tag, &name]
+            || (parts[2..] != ["releases", "download", &tag, &name]
+                && parts[2..] != ["releases", "download", &compact_tag, &name])
         {
             return Err(message("GitCode Windows 安装包地址无效"));
         }
         if let Some(license) = &self.license {
             let base = self.package.url.rsplit_once('/').unwrap().0;
-            if license.url != format!("{base}/ChatGPT-License.xml") {
+            let license_name = if legacy { "ChatGPT-License.xml" } else { "Codex-License.xml" };
+            if license.url != format!("{base}/{license_name}") {
                 return Err(message("Codex 安装包与离线许可证未配对"));
             }
         }
@@ -144,6 +150,23 @@ mod tests {
             "package": {"url":format!("{base}/{name}"), "sha256":hash, "size":100},
             "license": if app == "codex" { json!({"url":format!("{base}/ChatGPT-License.xml"),"sha256":hash,"size":25}) } else { json!(null) }
         })).unwrap()
+    }
+
+    #[test]
+    fn accepts_compact_tag_bound_to_both_hashes() {
+        let mut value = entry("codex", "x86_64");
+        let old = format!("{}-{}", "a".repeat(64), "a".repeat(64));
+        let digest = "3bef8b777d4b0dc782fbba98c00b622da35e098642e8e103b94e395679b5499a";
+        value.package.url = value.package.url.replace(&old, digest);
+        value.license.as_mut().unwrap().url = value.license.as_ref().unwrap().url.replace(&old, digest);
+        value.package.url = value.package.url.replace("ChatGPT-x64.msix", "Codex-x86_64.msix");
+        value.license.as_mut().unwrap().url = value.license.as_ref().unwrap().url.replace("ChatGPT-License.xml", "Codex-License.xml");
+        assert!(value.validate("codex", "x86_64").is_ok());
+        value.license.as_mut().unwrap().sha256 = "b".repeat(64);
+        assert!(value.validate("codex", "x86_64").is_err());
+        value.license.as_mut().unwrap().sha256 = "a".repeat(64);
+        value.package.sha256 = "b".repeat(64);
+        assert!(value.validate("codex", "x86_64").is_err());
     }
 
     #[test]
