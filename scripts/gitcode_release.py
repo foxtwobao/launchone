@@ -18,6 +18,11 @@ class ReleaseError(RuntimeError):
     pass
 
 
+def publication_error(error):
+    # Only our own errors contain safe details; network errors may embed signed URLs.
+    return str(error) if isinstance(error, ReleaseError) else type(error).__name__
+
+
 class SecureRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if req.get_method() == "GET" and req.host != "api.gitcode.com" and urlsplit(newurl).scheme == "https":
@@ -81,16 +86,19 @@ def release_api(repository, token, path="", *, payload=None, query=None, missing
     except HTTPError as error:
         if error.code == 404 and missing_ok:
             return None
-        raise ReleaseError(f"GitCode Release API {method} failed (HTTP {error.code}).") from None
+        operation = path.rsplit("/", 1)[-1] if path else "create"
+        raise ReleaseError(f"GitCode Release API {method} {operation} failed (HTTP {error.code}).") from None
 
 
 def upload(repository, token, tag, artifact):
     path, size, _ = artifact
+    print(f"Requesting upload_url for {path.name} ({size} bytes).", flush=True)
     target = release_api(repository, token, f"/{tag}/upload_url", query={"file_name": path.name})
     url = urlsplit(target["url"])
     if url.scheme != "https" or not url.hostname or url.username or url.password:
         raise ReleaseError("GitCode returned an invalid attachment upload URL.")
     headers = {**target["headers"], "Content-Length": str(size)}
+    print(f"Uploading attachment bytes for {path.name}.", flush=True)
     try:
         with path.open("rb") as stream, request(target["url"], method="PUT", data=stream, headers=headers):
             pass

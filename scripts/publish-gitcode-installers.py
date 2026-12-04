@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.error import URLError
 
-from gitcode_release import REPOSITORY, ReleaseError, checkout_feed, publish_assets, push_feed
+from gitcode_release import REPOSITORY, ReleaseError, checkout_feed, publication_error, publish_assets, push_feed
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,7 +43,7 @@ def publish_windows(directory, checkout, env, repository, token, candidates, pre
                 **({"license": file_record(license)} if license else {}),
             }
         except (ReleaseError, OSError, URLError, ET.ParseError, subprocess.SubprocessError) as error:
-            print(f"{key}: GitCode publication failed ({type(error).__name__}).", file=sys.stderr)
+            print(f"{key}: GitCode publication failed: {publication_error(error)}", file=sys.stderr)
             failed.append(key)
     return downloads, failed
 
@@ -82,7 +82,7 @@ def synchronize(repository, token):
                     )
                     url = f"{base}/{name}"
                 except (ReleaseError, OSError, URLError, subprocess.SubprocessError) as error:
-                    print(f"{name}: GitCode publication failed ({type(error).__name__}).", file=sys.stderr)
+                    print(f"{name}: GitCode publication failed: {publication_error(error)}", file=sys.stderr)
                     failed.append(name)
                     continue
             for arch, key in zip(candidate["targets"], keys):
